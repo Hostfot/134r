@@ -1,0 +1,561 @@
+//  ИИ helpers
+// ============================================================
+function allTanks() {
+  const arr = [];
+  if (player.alive) arr.push(player);
+  for (const e of enemies) arr.push(e);
+  return arr;
+}
+function findNearestTarget(tank, tanks) {
+  let best = null, bestD = Infinity;
+  for (const t of tanks) {
+    if (t === tank) continue;
+    const d = dist2(tank, t);
+    if (d < bestD) { bestD = d; best = t; }
+  }
+  return best;
+}
+function findNearestShape(tank) {
+  let best = null, bestD = Infinity;
+  for (const s of shapes) {
+    const d = dist2(tank, s);
+    if (d < bestD) { bestD = d; best = s; }
+  }
+  return best;
+}
+
+// ============================================================
+//  ОБНОВЛЕНИЕ
+// ============================================================
+let enemySpawnTimer = 8;
+
+function update(dt) {
+  if (gameState !== 'playing') { updateStatsPanel(dt); return; }
+  const stats = computeStats();
+  player.stats = stats;
+  player.maxHp = stats.maxHp;
+  player.radius = 22 + Math.min(16, (player.level - 1) * 0.75);
+
+  octagon.hp = Math.min(octagon.maxHp, octagon.hp + octagon.regen * dt);
+  octagon.angle += 0.15 * dt;
+
+  if (player.alive) {
+    player.hp = Math.min(player.maxHp, player.hp + stats.regen * dt);
+
+    let mx = 0, my = 0;
+    if (keys['KeyW'] || keys['ArrowUp'])    my -= 1;
+    if (keys['KeyS'] || keys['ArrowDown'])  my += 1;
+    if (keys['KeyA'] || keys['ArrowLeft'])  mx -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+    const len = Math.hypot(mx, my);
+    if (len > 0) { mx /= len; my /= len; }
+    player.x += mx * stats.speed * dt;
+    player.y += my * stats.speed * dt;
+
+    if (player.dashTime > 0) {
+      player.dashTime -= dt;
+      player.x += Math.cos(player.angle) * stats.speed * 3 * dt;
+      player.y += Math.sin(player.angle) * stats.speed * 3 * dt;
+    }
+    if (player.invulnTime > 0) player.invulnTime -= dt;
+    if (player.overdriveTime > 0) player.overdriveTime -= dt;
+
+    const lim = ARENA - player.radius;
+    player.x = clamp(player.x, -lim, lim);
+    player.y = clamp(player.y, -lim, lim);
+
+    const wmx = camera.x + (mouse.x - W/2) / camera.zoom;
+    const wmy = camera.y + (mouse.y - H/2) / camera.zoom;
+    player.angle = Math.atan2(wmy - player.y, wmx - player.x);
+
+    player.reload -= dt;
+    if (mouse.down && player.reload <= 0) {
+      firePlayer(stats);
+      const rt = stats.reloadTime * (player.overdriveTime > 0 ? 0.4 : 1);
+      player.reload = rt;
+    }
+
+    for (let i=0;i<3;i++) if (player.cooldowns[i] > 0) player.cooldowns[i] -= dt;
+  }
+
+  camera.x += (player.x - camera.x) * Math.min(1, dt * 7);
+  camera.y += (player.y - camera.y) * Math.min(1, dt * 7);
+
+  for (let i=bullets.length-1;i>=0;i--) {
+    const b = bullets[i];
+    b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+    if (b.life <= 0 || Math.abs(b.x) > ARENA+150 || Math.abs(b.y) > ARENA+150) bullets.splice(i,1);
+  }
+
+  // ---- Движение фигур + отскоки от стен + уничтожение после 8 отскоков ----
+  for (let i = shapes.length - 1; i >= 0; i--) {
+    const s = shapes[i];
+    s.x += s.vx * dt; s.y += s.vy * dt; s.angle += s.spin * dt;
+
+    let bounced = false;
+    if (Math.abs(s.x) > ARENA - s.radius) {
+      s.vx *= -1;
+      s.x = clamp(s.x, -(ARENA - s.radius), ARENA - s.radius);
+      bounced = true;
+    }
+    if (Math.abs(s.y) > ARENA - s.radius) {
+      s.vy *= -1;
+      s.y = clamp(s.y, -(ARENA - s.radius), ARENA - s.radius);
+      bounced = true;
+    }
+    if (bounced) {
+      s.bounces = (s.bounces || 0) + 1;
+      if (s.bounces >= 8) {
+        spawnParticles(s.x, s.y, s.mutations.length ? s.mutations[0].color : s.color, 8, 40, 150);
+        shapes.splice(i, 1);
+        continue;
+      }
+    }
+    resolveShapeOctagonCollision(s);
+  }
+
+  if (player.alive) {
+    resolveShapeCollision(player);
+    resolveOctagonCollision(player);
+    const limP = ARENA - player.radius;
+    player.x = clamp(player.x, -limP, limP);
+    player.y = clamp(player.y, -limP, limP);
+  }
+
+  const tanks = allTanks();
+
+  // ---- БОТЫ с голодом ----
+  for (let i=enemies.length-1;i>=0;i--) {
+    const e = enemies[i];
+    e.hp = Math.min(e.maxHp, e.hp + e.regen * dt);
+
+    // Голод
+    e.hunger = (e.hunger !== undefined ? e.hunger : 40) + (2.2 + e._level * 0.12) * dt;
+    if (e.hunger > 100) e.hunger = 100;
+    const starving = e.hunger >= 95;
+    if (starving) {
+      e.hp -= 2.5 * dt;
+      if (e.hp <= 0) {
+        spawnParticles(e.x, e.y, '#555', 16, 60, 200);
+        enemies.splice(i, 1);
+        continue;
+      }
+    }
+
+    if (!e.ai) e.ai = createBotAI();
+    const ai = e.ai;
+    ai.stateTimer -= dt;
+    ai.pauseTimer -= dt;
+    ai.aimDriftTimer -= dt;
+    ai.targetLockTimer -= dt;
+
+    if (ai.aimDriftTimer <= 0) {
+      ai.aimError = rand(-1, 1) * (1 - ai.personality.aimSkill) * 0.5;
+      ai.aimDriftTimer = rand(0.5, 1.5);
+    }
+
+    const dOct = Math.hypot(e.x - octagon.x, e.y - octagon.y);
+    const shapeTarget = findNearestShape(e);
+    const dShape = shapeTarget ? Math.hypot(shapeTarget.x - e.x, shapeTarget.y - e.y) : Infinity;
+
+    let tankTarget = null;
+    if (ai.targetLock && ai.targetLockTimer > 0 && tanks.includes(ai.targetLock)) {
+      tankTarget = ai.targetLock;
+    } else {
+      tankTarget = findNearestTarget(e, tanks);
+      if (tankTarget && Math.random() < 0.03) {
+        ai.targetLock = tankTarget;
+        ai.targetLockTimer = rand(2, 5);
+      } else {
+        ai.targetLock = null;
+      }
+    }
+
+    const hungry = e.hunger > 45;
+    const desperate = e.hunger > 75;
+    let targetMode = 'tank'; // 'tank' | 'shape' | 'octagon'
+    let targetObj = tankTarget;
+
+    // Режим поиска еды
+    if (desperate && shapeTarget && dShape < 900) {
+      targetMode = 'shape';
+      targetObj = shapeTarget;
+    } else if (hungry) {
+      if (shapeTarget && dShape < 750) {
+        targetMode = 'shape';
+        targetObj = shapeTarget;
+      } else if (shapes.length < 60) {
+        targetMode = 'octagon';
+        targetObj = octagon;
+      } else if (shapeTarget) {
+        targetMode = 'shape';
+        targetObj = shapeTarget;
+      }
+    } else if (ai.state === 'farm') {
+      if (shapeTarget && dShape < 800) {
+        targetMode = 'shape';
+        targetObj = shapeTarget;
+      } else {
+        targetMode = 'octagon';
+        targetObj = octagon;
+      }
+    } else if (!tankTarget && shapes.length === 0 && dOct < 900) {
+      targetMode = 'octagon';
+      targetObj = octagon;
+    }
+
+    if (!targetObj) continue;
+
+    const dx = targetObj.x - e.x, dy = targetObj.y - e.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const ux = dx / d, uy = dy / d;
+
+    // Поведение по режимам
+    if (targetMode === 'shape' && targetObj) {
+      e.angle = Math.atan2(dy, dx) + ai.aimError;
+
+      let mvx = 0, mvy = 0;
+      if (d > 260) { mvx = ux; mvy = uy; }
+      else if (d < 130) { mvx = -ux; mvy = -uy; }
+      else { mvx = -uy * ai.strafeSign; mvy = ux * ai.strafeSign; }
+
+      const ml = Math.hypot(mvx, mvy) || 1;
+      let sp = e.speed * ai.personality.speedMult * (starving ? 0.75 : 1);
+      if (e.slowTime > 0) { sp *= 0.45; e.slowTime -= dt; }
+      e.x += (mvx/ml) * sp * dt;
+      e.y += (mvy/ml) * sp * dt;
+
+      e.reload -= dt;
+      if (e.reload <= 0 && d < 750 && ai.pauseTimer <= 0) {
+        const barrels = getBarrels(e.tankType, null);
+        const tankDef = TANK_TYPES[e.tankType] || TANK_TYPES.basic;
+        const spread = tankDef.stats && tankDef.stats.spread || 0;
+        const dmgMult = tankDef.stats && tankDef.stats.bulletDamage || 1;
+        for (const b of barrels) {
+          const a = e.angle + b.angle + (spread ? rand(-spread, spread) : 0);
+          const bl = e.radius * b.length;
+          spawnBullet(e.x + Math.cos(a)*bl, e.y + Math.sin(a)*bl, a, {
+            speed: e.bulletSpeed, radius: e.bulletRadius,
+            damage: e.bulletDamage * dmgMult,
+            life: e.bulletLife, owner: e,
+          });
+        }
+        e.reload = e.reloadTime * (tankDef.stats && tankDef.stats.reloadTime || 1) / ai.personality.fireMult * rand(0.85, 1.15);
+        Sound.enemyShoot();
+      }
+    } else if (targetMode === 'octagon') {
+      e.angle = Math.atan2(octagon.y - e.y, octagon.x - e.x) + ai.aimError * 0.5;
+
+      const wantD = octagon.radius + 170;
+      let mvx = 0, mvy = 0;
+      if (d > wantD + 50) { mvx = ux; mvy = uy; }
+      else if (d < wantD - 50) { mvx = -ux; mvy = -uy; }
+      else { mvx = -uy * ai.strafeSign * 0.7; mvy = ux * ai.strafeSign * 0.7; }
+
+      const ml = Math.hypot(mvx, mvy) || 1;
+      let sp = e.speed * ai.personality.speedMult * (starving ? 0.75 : 1);
+      if (e.slowTime > 0) { sp *= 0.45; e.slowTime -= dt; }
+      if (ml > 0.01) {
+        e.x += (mvx/ml) * sp * dt;
+        e.y += (mvy/ml) * sp * dt;
+      }
+
+      e.reload -= dt;
+      const canShootOct = shapes.length < 70 || !shapeTarget;
+      if (e.reload <= 0 && d < 600 && canShootOct && ai.pauseTimer <= 0) {
+        const barrels = getBarrels(e.tankType, null);
+        const tankDef = TANK_TYPES[e.tankType] || TANK_TYPES.basic;
+        const spread = tankDef.stats && tankDef.stats.spread || 0;
+        const dmgMult = tankDef.stats && tankDef.stats.bulletDamage || 1;
+        for (const b of barrels) {
+          const a = e.angle + b.angle + (spread ? rand(-spread, spread) : 0);
+          const bl = e.radius * b.length;
+          spawnBullet(e.x + Math.cos(a)*bl, e.y + Math.sin(a)*bl, a, {
+            speed: e.bulletSpeed, radius: e.bulletRadius,
+            damage: e.bulletDamage * dmgMult,
+            life: e.bulletLife, owner: e,
+          });
+        }
+        e.reload = e.reloadTime * (tankDef.stats && tankDef.stats.reloadTime || 1) / ai.personality.fireMult * rand(0.9, 1.2);
+        Sound.enemyShoot();
+      }
+    } else {
+      // Обычный бой с танком
+      if (!tankTarget) continue;
+      const tdx = tankTarget.x - e.x, tdy = tankTarget.y - e.y;
+      const td = Math.hypot(tdx, tdy) || 1;
+      const tux = tdx / td, tuy = tdy / td;
+      e.angle = Math.atan2(tdy, tdx) + ai.aimError;
+
+      if (ai.stateTimer <= 0) {
+        const r = Math.random();
+        if (r < 0.30) ai.state = 'approach';
+        else if (r < 0.50) ai.state = 'strafe';
+        else if (r < 0.70) ai.state = 'retreat';
+        else if (r < 0.85) ai.state = 'wander';
+        else if (r < 0.95) ai.state = 'circle';
+        else ai.state = 'pause';
+        ai.stateTimer = rand(1.2, 3.5);
+        if (ai.state === 'pause') ai.pauseTimer = Math.max(ai.pauseTimer, rand(0.3, 1.0));
+        if (ai.state === 'wander') ai.wanderAngle = Math.random() * TAU;
+      }
+
+      let mvx = 0, mvy = 0;
+      const p = ai.personality;
+      switch (ai.state) {
+        case 'approach':
+          if (td > 80) { mvx = tux; mvy = tuy; }
+          break;
+        case 'retreat':
+          mvx = -tux; mvy = -tuy;
+          break;
+        case 'strafe': {
+          mvx = -tuy * ai.strafeSign; mvy = tux * ai.strafeSign;
+          const wantD = (p.approach + p.retreat) / 2;
+          const diff = clamp((wantD - td) / 200, -1, 1);
+          mvx += tux * diff; mvy += tuy * diff;
+          break;
+        }
+        case 'circle': {
+          const wantD = (p.approach + p.retreat) / 2;
+          const diff = clamp((wantD - td) / 150, -1, 1);
+          mvx = -tuy + tux * diff; mvy = tux + tuy * diff;
+          break;
+        }
+        case 'wander':
+          mvx = Math.cos(ai.wanderAngle); mvy = Math.sin(ai.wanderAngle);
+          break;
+        case 'pause':
+          break;
+      }
+
+      mvx += rand(-0.15, 0.15);
+      mvy += rand(-0.15, 0.15);
+
+      if (dOct < octagon.radius + e.radius + 60) {
+        const toOctX = octagon.x - e.x, toOctY = octagon.y - e.y;
+        const dot = mvx * toOctX + mvy * toOctY;
+        if (dot > 0) {
+          const tx = -toOctY, ty = toOctX;
+          const tl = Math.hypot(tx, ty) || 1;
+          mvx += (tx / tl) * 2; mvy += (ty / tl) * 2;
+        }
+      }
+
+      const ml = Math.hypot(mvx, mvy);
+      let sp = e.speed * p.speedMult * (starving ? 0.75 : 1);
+      if (e.slowTime > 0) { sp *= 0.45; e.slowTime -= dt; }
+      if (ml > 0.01) {
+        e.x += (mvx/ml) * sp * dt;
+        e.y += (mvy/ml) * sp * dt;
+      }
+
+      e.reload -= dt;
+      if (e.reload <= 0 && td < 800 && ai.pauseTimer <= 0 && ai.state !== 'pause') {
+        const barrels = getBarrels(e.tankType, null);
+        const tankDef = TANK_TYPES[e.tankType] || TANK_TYPES.basic;
+        const spread = tankDef.stats && tankDef.stats.spread || 0;
+        const dmgMult = tankDef.stats && tankDef.stats.bulletDamage || 1;
+        for (const b of barrels) {
+          const a = e.angle + b.angle + (spread ? rand(-spread, spread) : 0);
+          const bl = e.radius * b.length;
+          spawnBullet(e.x + Math.cos(a)*bl, e.y + Math.sin(a)*bl, a, {
+            speed: e.bulletSpeed, radius: e.bulletRadius,
+            damage: e.bulletDamage * dmgMult,
+            life: e.bulletLife, owner: e,
+          });
+        }
+        e.reload = e.reloadTime * (tankDef.stats && tankDef.stats.reloadTime || 1) / p.fireMult * rand(0.85, 1.15);
+        if (Math.random() < 0.12) ai.pauseTimer = rand(0.3, 0.9);
+        Sound.enemyShoot();
+      }
+    }
+
+    const lim = ARENA - e.radius;
+    e.x = clamp(e.x, -lim, lim);
+    e.y = clamp(e.y, -lim, lim);
+    resolveShapeCollision(e);
+    resolveOctagonCollision(e);
+  }
+
+  for (let i=0;i<enemies.length;i++) {
+    for (let j=i+1;j<enemies.length;j++) resolveTankCollision(enemies[i], enemies[j]);
+    if (player.alive) resolveTankCollision(enemies[i], player);
+  }
+
+  resolveShapeShapeCollisions();
+
+  for (let i=zones.length-1;i>=0;i--) {
+    const z = zones[i];
+    z.life -= dt;
+    if (z.follow) { z.x = player.x; z.y = player.y; }
+    for (let j=enemies.length-1;j>=0;j--) {
+      const e = enemies[j];
+      if (dist2(z, e) < (z.radius + e.radius)**2) {
+        e.hp -= z.damage * dt;
+        if (z.slow) e.slowTime = Math.max(e.slowTime, 0.25);
+        if (e.hp <= 0) killEnemy(e, player);
+      }
+    }
+    if (z.life <= 0) zones.splice(i,1);
+  }
+
+  for (let i=turrets.length-1;i>=0;i--) {
+    const t = turrets[i];
+    t.life -= dt;
+    const target = findNearestTarget(t, tanks);
+    if (target) {
+      const dx = target.x - t.x, dy = target.y - t.y, d = Math.hypot(dx, dy);
+      t.angle = Math.atan2(dy, dx);
+      t.reload -= dt;
+      if (t.reload <= 0 && d < 700) {
+        spawnBullet(t.x + Math.cos(t.angle)*(t.radius+4), t.y + Math.sin(t.angle)*(t.radius+4),
+          t.angle, { speed:600, radius:6, damage:t.damage, life:1.3, owner:player });
+        t.reload = t.reloadTime;
+        Sound.enemyShoot();
+      }
+    }
+    if (t.life <= 0) turrets.splice(i,1);
+  }
+
+  for (let i=mines.length-1;i>=0;i--) {
+    const m = mines[i];
+    m.armed -= dt; m.life -= dt;
+    if (m.armed <= 0) {
+      for (let j=enemies.length-1;j>=0;j--) {
+        const e = enemies[j];
+        if (dist2(m, e) < (m.radius + e.radius)**2) {
+          spawnExplosion(m.x, m.y, m.damage, 120, player);
+          mines.splice(i,1);
+          break;
+        }
+      }
+    }
+    if (m.life <= 0) mines.splice(i,1);
+  }
+
+  // ---- пули ----
+  for (let i=bullets.length-1;i>=0;i--) {
+    const b = bullets[i];
+    let remove = false;
+
+    if (dist2(b, octagon) < (b.radius + octagon.radius)**2) {
+      damageOctagon(b.damage);
+      spawnParticles(b.x, b.y, '#f1c40f', 4, 30, 100);
+      if (b.explosive) spawnExplosion(b.x, b.y, b.damage*0.5, 60, b.owner);
+      remove = true;
+    }
+
+    if (!remove) {
+      for (let j=shapes.length-1;j>=0;j--) {
+        const s = shapes[j];
+        if (dist2(b, s) < (b.radius + s.radius)**2) {
+          s.hp -= b.damage;
+          spawnParticles(b.x, b.y, s.mutations.length ? s.mutations[0].color : s.color, 5, 30, 120);
+          if (s.hp <= 0) {
+            if (b.owner === player) {
+              Sound.kill(); addXp(s.xp);
+              if (s.mutations.length > 0) { spawnParticles(s.x, s.y, s.mutations[0].color, 18, 80, 260); Sound.levelup(); }
+              else spawnParticles(s.x, s.y, s.color, 14, 60, 220);
+            } else {
+              if (b.owner && b.owner.hunger !== undefined) {
+                addBotXp(b.owner, s.xp);
+                b.owner.hunger = Math.max(0, b.owner.hunger - 35);
+              }
+              spawnParticles(s.x, s.y, s.color, 10, 50, 180);
+            }
+            shapes.splice(j,1);
+          } else Sound.hit();
+          if (b.explosive) spawnExplosion(b.x, b.y, b.damage*0.5, 60, b.owner);
+          if (b.faultLine && b.owner === player) zones.push({ x:b.x, y:b.y, radius:50*player.stats.zoneSize, damage:10*player.stats.zonePower, slow:0, duration:2, life:2, follow:false, color:'#9b59b6' });
+          if (b.pierceLeft > 0) b.pierceLeft--; else remove = true;
+          break;
+        }
+      }
+    }
+
+    if (!remove && b.owner !== player && player.alive) {
+      if (dist2(b, player) < (b.radius + player.radius)**2) {
+        if (player.invulnTime > 0) remove = true;
+        else {
+          const dmg = b.damage * (1 - (player.stats.damageResist || 0));
+          player.hp -= dmg;
+          Sound.hurt();
+          spawnParticles(b.x, b.y, '#fff', 5, 30, 120);
+          if (player.hp <= 0) killPlayer();
+          if (b.pierceLeft > 0) b.pierceLeft--; else remove = true;
+        }
+      }
+    }
+
+    if (!remove) {
+      for (let j=enemies.length-1;j>=0;j--) {
+        const e = enemies[j];
+        if (e === b.owner) continue;
+        if (dist2(b, e) < (b.radius + e.radius)**2) {
+          e.hp -= b.damage;
+          spawnParticles(b.x, b.y, '#fff', 5, 30, 120);
+          if (b.owner === player && b.lifesteal > 0) player.hp = Math.min(player.maxHp, player.hp + b.damage * b.lifesteal);
+          if (b.explosive) spawnExplosion(b.x, b.y, b.damage*0.5, 60, b.owner);
+          if (b.faultLine && b.owner === player) zones.push({ x:b.x, y:b.y, radius:50*player.stats.zoneSize, damage:10*player.stats.zonePower, slow:0, duration:2, life:2, follow:false, color:'#9b59b6' });
+          if (e.hp <= 0) killEnemy(e, b.owner);
+          else Sound.hit();
+          if (b.pierceLeft > 0) b.pierceLeft--; else remove = true;
+          break;
+        }
+      }
+    }
+
+    if (remove) bullets.splice(i,1);
+  }
+
+  if (player.alive) {
+    for (const e of enemies) {
+      if (dist2(e, player) < (e.radius + player.radius)**2) {
+        if (player.invulnTime <= 0) {
+          player.hp -= 40 * dt;
+          Sound.hurt();
+          if (player.hp <= 0) { killPlayer(); break; }
+        }
+      }
+    }
+  }
+
+  enemySpawnTimer -= dt;
+  if (enemySpawnTimer <= 0) {
+    enemySpawnTimer = rand(8, 13);
+    if (enemies.length < 6 && player.alive) spawnEnemy();
+  }
+
+  for (let i=particles.length-1;i>=0;i--) {
+    const p = particles[i];
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92; p.life -= dt;
+    if (p.life <= 0) particles.splice(i,1);
+  }
+
+  updateHud();
+  updateStatsPanel(dt);
+}
+
+function firePlayer(stats) {
+  const barrels = getBarrels(player.tankType, player.equipped);
+  const spread = stats.spread || 0;
+  for (const b of barrels) {
+    const a = player.angle + b.angle + (spread ? rand(-spread, spread) : 0);
+    const bl = player.radius * b.length;
+    spawnBullet(player.x + Math.cos(a)*bl, player.y + Math.sin(a)*bl, a, {
+      speed: stats.bulletSpeed, radius: stats.bulletRadius,
+      damage: stats.bulletDamage, life: stats.bulletLife,
+      owner: player,
+      pierceLeft: stats.pierce || 0,
+      explosive: stats.explosive || false,
+      faultLine: stats.faultLine || false,
+      lifesteal: stats.lifesteal || 0,
+    });
+  }
+  player.x -= Math.cos(player.angle) * 3;
+  player.y -= Math.sin(player.angle) * 3;
+  Sound.shoot();
+}
+
+// ============================================================

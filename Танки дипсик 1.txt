@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Diep.io Clone</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:100%; height:100%; overflow:hidden; background:#111; font-family:'Segoe UI',Arial,sans-serif; user-select:none; }
+  canvas#game { display:block; cursor:crosshair; }
+  .overlay { position:fixed; inset:0; display:none; align-items:center; justify-content:center; z-index:10; }
+  .overlay.show { display:flex; }
+  #muteBtn { position:fixed; top:12px; right:12px; z-index:100; font-size:22px; cursor:pointer; background:rgba(0,0,0,0.55); padding:6px 12px; border-radius:8px; border:2px solid #34495e; transition:transform 0.1s; }
+  #muteBtn:hover { transform:scale(1.1); border-color:#f1c40f; }
+  #menu { background:rgba(10,10,14,0.97); flex-direction:column; pointer-events:auto; }
+  #menu h1 { color:#fff; font-size:52px; letter-spacing:4px; margin-bottom:24px; text-shadow:0 0 24px #3498db; }
+  #menu .section { margin-bottom:18px; }
+  #menu .label { color:#bdc3c7; font-size:13px; margin-bottom:8px; text-transform:uppercase; letter-spacing:1px; }
+  #menu .slots { display:flex; gap:14px; justify-content:center; margin-bottom:20px; }
+  .slot { width:110px; height:110px; border:3px dashed #34495e; border-radius:12px; background:rgba(44,62,80,0.4); display:flex; align-items:center; justify-content:center; cursor:pointer; position:relative; transition:all 0.15s; }
+  .slot:hover { border-color:#5d7a99; }
+  .slot.selected { border-color:#f1c40f; box-shadow:0 0 18px rgba(241,196,15,0.4); }
+  .slot .icon { font-size:40px; }
+  .slot .x { position:absolute; top:4px; right:6px; width:22px; height:22px; border-radius:50%; background:#c0392b; color:#fff; font-size:14px; line-height:22px; text-align:center; cursor:pointer; display:none; }
+  .slot.filled .x { display:block; }
+  .slot .x:hover { background:#e74c3c; }
+  #inventory { display:grid; grid-template-columns:repeat(auto-fill, 62px); gap:8px; max-width:480px; max-height:180px; overflow-y:auto; padding:10px; background:rgba(30,40,50,0.5); border-radius:10px; }
+  .inv-item { width:62px; height:62px; border-radius:8px; background:#2c3e50; display:flex; align-items:center; justify-content:center; font-size:30px; cursor:pointer; position:relative; transition:transform 0.1s; border:3px solid transparent; }
+  .inv-item:hover { transform:scale(1.08); }
+  .inv-item.equipped { border-color:#f1c40f; }
+  .inv-item.common { border-color:#7f8c8d; }
+  .inv-item.uncommon { border-color:#27ae60; }
+  .inv-item.rare { border-color:#f39c12; }
+  #menu .play-btn { padding:14px 48px; font-size:20px; font-weight:bold; background:linear-gradient(135deg,#3498db,#2980b9); color:#fff; border:none; border-radius:10px; cursor:pointer; margin-top:22px; box-shadow:0 6px 20px rgba(52,152,219,0.4); transition:transform 0.1s; }
+  #menu .play-btn:hover { transform:scale(1.05); }
+  #menu .continue-btn { padding:14px 48px; font-size:20px; font-weight:bold; background:linear-gradient(135deg,#27ae60,#229954); color:#fff; border:none; border-radius:10px; cursor:pointer; margin-top:12px; box-shadow:0 6px 20px rgba(39,174,96,0.4); transition:transform 0.1s; }
+  #menu .continue-btn:hover { transform:scale(1.05); }
+  #menu .stats { color:#7f8c8d; font-size:13px; margin-top:16px; }
+  #acc-info { color:#bdc3c7; font-size:13px; min-height:40px; max-width:460px; text-align:center; margin-top:10px; }
+  #hud { position:fixed; top:12px; left:12px; z-index:5; pointer-events:none; color:#fff; text-shadow:0 1px 3px #000; max-width:260px; }
+  #tankName { font-weight:bold; font-size:15px; color:#f1c40f; letter-spacing:0.5px; }
+  #hud .bar { width:240px; height:14px; background:rgba(0,0,0,0.55); border:2px solid #000; border-radius:3px; margin-top:4px; overflow:hidden; }
+  #hud .bar > div { height:100%; transition:width 0.1s; }
+  #hpBar { background:linear-gradient(90deg,#c0392b,#e74c3c); width:100%; }
+  #xpBar { background:linear-gradient(90deg,#f39c12,#f1c40f); width:0%; }
+  #hpText, #xpText { font-size:11px; color:#bdc3c7; margin-top:2px; }
+  #evoInfo { font-size:12px; color:#3498db; margin-top:6px; font-weight:bold; }
+  #statsPanel { position:fixed; top:215px; right:12px; z-index:5; pointer-events:none; background:rgba(20, 25, 35, 0.88); border:2px solid #34495e; border-radius:8px; padding:8px 10px; width:250px; color:#fff; font-size:11px; max-height:calc(100vh - 240px); overflow:hidden; }
+  #statsPanel.hidden { display:none; }
+  .unit-row { display:flex; align-items:center; gap:4px; padding:2px 0; }
+  .unit-icon { width:18px; text-align:center; font-size:12px; }
+  .unit-name { width:48px; color:#bdc3c7; font-size:11px; }
+  .unit-pips { display:flex; gap:1.5px; }
+  .unit-val { width:24px; text-align:right; color:#f1c40f; font-weight:bold; font-size:11px; }
+  .pip { display:inline-block; background:rgba(255,255,255,0.1); border-radius:1px; }
+  .pip.filled { background:#f1c40f; box-shadow:0 0 4px rgba(241,196,15,0.5); }
+  .unit-pips .pip { width:5px; height:12px; }
+  .stats-summary { margin-top:6px; padding-top:6px; border-top:1px solid rgba(255,255,255,0.1); display:flex; flex-wrap:wrap; gap:3px 8px; font-size:10px; color:#95a5a6; }
+  .stats-summary b { color:#f1c40f; }
+  #hud-slots { position:fixed; bottom:12px; left:50%; transform:translateX(-50%); display:flex; gap:10px; z-index:5; pointer-events:none; }
+  .hud-slot { width:56px; height:56px; border-radius:10px; background:rgba(44,62,80,0.75); border:2px solid #34495e; display:flex; align-items:center; justify-content:center; position:relative; font-size:26px; }
+  .hud-slot.active { border-color:#f39c12; }
+  .hud-slot .key { position:absolute; top:-8px; left:50%; transform:translateX(-50%); background:#f39c12; color:#111; font-size:11px; font-weight:bold; padding:1px 6px; border-radius:4px; }
+  .hud-slot .cd { position:absolute; inset:0; background:rgba(0,0,0,0.65); border-radius:8px; display:flex; align-items:center; justify-content:center; color:#fff; font-size:16px; font-weight:bold; }
+  .hud-slot .cd.hidden { display:none; }
+  #help { position:fixed; bottom:12px; left:12px; color:#7f8c8d; font-size:12px; z-index:5; pointer-events:none; text-shadow:0 1px 2px #000; }
+  #upgrade { background:rgba(0,0,0,0.45); pointer-events:auto; }
+  #upgrade .panel { background:#1e2a36; border:2px solid #34495e; border-radius:12px; padding:18px 22px; box-shadow:0 8px 30px rgba(0,0,0,0.6); }
+  #upgrade h3 { color:#f1c40f; font-size:17px; margin-bottom:14px; text-align:center; letter-spacing:1px; }
+  #upgrade .opts { display:flex; gap:12px; }
+  .upg-card { width:155px; padding:14px 10px; background:#2c3e50; border:2px solid #34495e; border-radius:8px; cursor:pointer; text-align:center; transition:all 0.12s; color:#fff; }
+  .upg-card:hover { border-color:#f1c40f; background:#34495e; transform:translateY(-2px); }
+  .upg-card .ic { font-size:26px; margin-bottom:6px; }
+  .upg-card .nm { font-size:13px; font-weight:bold; margin-bottom:4px; }
+  .upg-card .df { font-size:12px; color:#95a5a6; }
+  .upg-card .df b { color:#2ecc71; }
+  .upg-card .pips-mini { display:flex; gap:2px; justify-content:center; margin-top:8px; }
+  .upg-card .pips-mini .pip { width:5px; height:11px; border-radius:1px; }
+  .upg-card .units-label { font-size:10px; color:#95a5a6; margin-top:5px; }
+  .upg-card .units-label b { color:#2ecc71; }
+  #evolve { background:rgba(0,0,0,0.55); pointer-events:auto; }
+  #evolve .panel { background:#1e2a36; border:2px solid #f39c12; border-radius:12px; padding:18px 22px; box-shadow:0 8px 30px rgba(243,156,18,0.3); }
+  #evolve h3 { color:#f39c12; font-size:19px; margin-bottom:14px; text-align:center; letter-spacing:1px; }
+  #evolve .opts { display:flex; gap:14px; }
+  .evo-card { width:150px; padding:12px; background:#2c3e50; border:2px solid #34495e; border-radius:8px; cursor:pointer; text-align:center; transition:all 0.12s; color:#fff; }
+  .evo-card:hover { border-color:#f39c12; background:#34495e; transform:translateY(-3px); }
+  .evo-card canvas { display:block; margin:0 auto 8px; }
+  .evo-card .nm { font-size:14px; font-weight:bold; margin-bottom:4px; }
+  .evo-card .df { font-size:11px; color:#95a5a6; line-height:1.3; }
+  #dead { background:rgba(0,0,0,0.88); flex-direction:column; pointer-events:auto; color:#fff; }
+  #dead h1 { font-size:44px; color:#e74c3c; margin-bottom:10px; }
+  #dead .info { color:#bdc3c7; font-size:16px; margin-bottom:6px; }
+  #dead .drop { margin:18px 0; padding:14px 26px; background:rgba(44,62,80,0.6); border:2px solid #f1c40f; border-radius:10px; text-align:center; }
+  #dead .drop .lbl { color:#95a5a6; font-size:12px; text-transform:uppercase; letter-spacing:1px; margin-bottom:6px; }
+  #dead .drop .item { display:flex; align-items:center; gap:12px; justify-content:center; }
+  #dead .drop .icon { font-size:36px; }
+  #dead .drop .nm { font-weight:bold; font-size:16px; }
+  #dead .drop .ds { font-size:12px; color:#95a5a6; }
+  #dead .btns { display:flex; gap:14px; margin-top:10px; }
+  #dead button { padding:12px 28px; font-size:16px; font-weight:bold; border:none; border-radius:8px; cursor:pointer; transition:transform 0.1s; }
+  #dead .again { background:#f1c40f; color:#111; }
+  #dead .again:hover { background:#ffe066; }
+  #dead .menu { background:#34495e; color:#fff; }
+  #dead .menu:hover { background:#4a6278; }
+  #dead button:hover { transform:scale(1.05); }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="muteBtn">🔊</div>
+
+<div id="hud">
+  <div id="tankName">БАЗОВЫЙ · Ур. 1</div>
+  <div class="bar"><div id="hpBar"></div></div>
+  <div id="hpText">100/100</div>
+  <div class="bar"><div id="xpBar"></div></div>
+  <div id="xpText">0/100 XP</div>
+  <div id="evoInfo">Эволюция через 4 ур.</div>
+</div>
+
+<div id="statsPanel"><div id="statsBody"></div></div>
+<div id="hud-slots"></div>
+<div id="help">WASD — движение · Мышь — прицел · ЛКМ — огонь · 1/2/3 — способности · Tab — статы · M — звук</div>
+
+<div id="menu" class="overlay show">
+  <h1>DIEP ARENA</h1>
+  <div class="section">
+    <div class="label">Аксессуары (клик по слоту — выбрать, клик по предмету — надеть)</div>
+    <div class="slots" id="slots"></div>
+  </div>
+  <div class="section">
+    <div class="label">Инвентарь</div>
+    <div id="inventory"></div>
+  </div>
+  <div id="acc-info">Наведи на предмет, чтобы увидеть описание</div>
+  <button class="play-btn" id="playBtn">ИГРАТЬ</button>
+  <button class="continue-btn" id="continueBtn" style="display:none;">ПРОДОЛЖИТЬ</button>
+  <div class="stats" id="menuStats"></div>
+</div>
+
+<div id="upgrade" class="overlay"><div class="panel"><h3>УЛУЧШЕНИЕ</h3><div class="opts" id="upgOpts"></div></div></div>
+<div id="evolve" class="overlay"><div class="panel"><h3>ЭВОЛЮЦИЯ</h3><div class="opts" id="evoOpts"></div></div></div>
+
+<div id="dead" class="overlay">
+  <h1>ВЫ ПОГИБЛИ</h1>
+  <div class="info" id="deathInfo"></div>
+  <div class="drop" id="dropBox" style="display:none">
+    <div class="lbl">Получен аксессуар</div>
+    <div class="item"><div class="icon" id="dropIcon"></div><div><div class="nm" id="dropName"></div><div class="ds" id="dropDesc"></div></div></div>
+  </div>
+  <div class="btns">
+    <button class="again" id="againBtn">Играть снова</button>
+    <button class="menu" id="menuBtn">В меню</button>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+const TAU = Math.PI * 2;
+const rand = (a,b) => a + Math.random()*(b-a);
+const clamp = (v,a,b) => Math.max(a, Math.min(b,v));
+const dist2 = (a,b) => { const dx=a.x-b.x, dy=a.y-b.y; return dx*dx+dy*dy; };
+
+// ============================================================
+//  ЗВУК
+// ============================================================
+const Sound = (() => {
+  let ac = null, master = null, enabled = true;
+  const last = {};
+  function ensure() {
+    if (!ac) {
+      try {
+        ac = new (window.AudioContext || window.webkitAudioContext)();
+        master = ac.createGain(); master.gain.value = 0.4;
+        master.connect(ac.destination);
+      } catch(e) { enabled = false; return null; }
+    }
+    if (ac.state === 'suspended') ac.resume();
+    return ac;
+  }
+  function throttle(key, ms) {
+    const now = performance.now();
+    if (last[key] && now - last[key] < ms) return true;
+    last[key] = now; return false;
+  }
+  function tone(freq, dur, type='sine', vol=0.2, slideTo=null, delay=0) {
+    if (!enabled) return;
+    const c = ensure(); if (!c) return;
+    const t0 = c.currentTime + delay;
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t0);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    o.connect(g); g.connect(master);
+    o.start(t0); o.stop(t0 + dur + 0.02);
+  }
+  function noise(dur, vol=0.2, filterFreq=1000, filterType='lowpass', delay=0) {
+    if (!enabled) return;
+    const c = ensure(); if (!c) return;
+    const t0 = c.currentTime + delay;
+    const size = Math.max(1, Math.floor(c.sampleRate * dur));
+    const buf = c.createBuffer(1, size, c.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i=0;i<size;i++) data[i] = Math.random()*2 - 1;
+    const src = c.createBufferSource(); src.buffer = buf;
+    const g = c.createGain();
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    const f = c.createBiquadFilter(); f.type = filterType; f.frequency.value = filterFreq;
+    src.connect(f); f.connect(g); g.connect(master);
+    src.start(t0); src.stop(t0 + dur + 0.02);
+  }
+  return {
+    shoot() { if (throttle('shoot', 35)) return; const p = 520 + Math.random()*160; tone(p, 0.07, 'square', 0.10, p*0.45); },
+    enemyShoot() { if (throttle('eshoot', 70)) return; const p = 300 + Math.random()*100; tone(p, 0.08, 'square', 0.06, p*0.5); },
+    hit() { if (throttle('hit', 35)) return; noise(0.05, 0.16, 2200, 'highpass'); },
+    hurt() { if (throttle('hurt', 90)) return; tone(160, 0.12, 'sawtooth', 0.16, 70); noise(0.08, 0.12, 500, 'lowpass'); },
+    kill() { if (throttle('kill', 45)) return; noise(0.14, 0.28, 900, 'lowpass'); tone(220, 0.12, 'sawtooth', 0.14, 80); },
+    explosion() { if (throttle('expl', 70)) return; noise(0.32, 0.35, 420, 'lowpass'); tone(90, 0.25, 'sawtooth', 0.22, 35); },
+    levelup() { if (throttle('lvl', 300)) return; [523,659,784,1047].forEach((f,i) => tone(f, 0.14, 'triangle', 0.14, null, i*0.07)); },
+    death() { if (throttle('death', 600)) return; tone(420, 0.5, 'sawtooth', 0.25, 60); noise(0.4, 0.22, 600, 'lowpass', 0.05); },
+    ability() { if (throttle('ab', 90)) return; tone(430, 0.11, 'sine', 0.12, 900); tone(650, 0.08, 'triangle', 0.08, 1200, 0.02); },
+    ui() { if (throttle('ui', 40)) return; tone(760, 0.04, 'sine', 0.08); },
+    spawn() { if (throttle('spawn', 250)) return; tone(280, 0.12, 'sine', 0.08, 480); },
+    octagonHit() { if (throttle('octhit', 60)) return; const p = 140 + Math.random()*40; tone(p, 0.08, 'square', 0.14, p*0.5); noise(0.04, 0.10, 400, 'lowpass'); },
+    toggle() { enabled = !enabled; if (enabled) { ensure(); this.ui(); } return enabled; },
+    isEnabled() { return enabled; }
+  };
+})();
+
+// ============================================================
+//  CANVAS
+// ============================================================
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let W, H;
+function resize(){ W = canvas.width = innerWidth; H = canvas.height = innerHeight; }
+addEventListener('resize', resize); resize();
+
+const ARENA = 1400;
+const camera = { x:0, y:0, zoom:1 };
+
+// ============================================================
+//  МУТАЦИИ
+// ============================================================
+const MUTATIONS = [
+  { id:'steel',     name:'Сталь',       color:'#95a5a6', hpMult:0.4545, xpMult:1,  weight:50, desc:'−120% HP (÷2.2), без бонуса XP' },
+  { id:'silver',    name:'Серебро',     color:'#ecf0f1', hpMult:0.7143, xpMult:4,  weight:30, desc:'−40% HP (÷1.4), ×4 XP' },
+  { id:'gold',      name:'Золото',      color:'#f1c40f', hpMult:0.5,    xpMult:16, weight:15, desc:'−100% HP (÷2), ×16 XP' },
+  { id:'rainbow',   name:'Радужный',    color:'#e74c3c', hpMult:0.3333, xpMult:32, weight:4,  desc:'−200% HP (÷3), ×32 XP' },
+  { id:'legendary', name:'Легендарный', color:'#9b59b6', hpMult:0.3333, xpMult:46, weight:1,  desc:'−200% HP (÷3), ×46 XP' },
+];
+function pickMutation(excludeIds) {
+  const pool = MUTATIONS.filter(m => !excludeIds.includes(m.id));
+  let total = 0;
+  for (const m of pool) total += m.weight;
+  let r = Math.random() * total;
+  for (const m of pool) { r -= m.weight; if (r <= 0) return m; }
+  return pool[pool.length - 1];
+}
+function rollMutations() {
+  if (Math.random() > 0.12) return [];
+  const count = Math.random() < 0.20 ? 2 : 1;
+  const result = [];
+  for (let i = 0; i < count; i++) {
+    const m = pickMutation(result.map(x => x.id));
+    if (m) result.push(m);
+  }
+  return result;
+}
+
+// ============================================================
+//  ВОСЬМИУГОЛЬНИК
+// ============================================================
+const octagon = { x:0, y:0, radius:180, sides:8, hp:50000, maxHp:50000, regen:500, angle:0, totalDamageTaken:0, lastHitTime:0 };
+function getOctagonTier() { return Math.min(3, Math.floor(octagon.totalDamageTaken / 2000)); }
+
+function damageOctagon(amount) {
+  octagon.hp -= amount;
+  if (octagon.hp < 1) octagon.hp = 1;
+  octagon.totalDamageTaken += amount;
+  octagon.lastHitTime = performance.now();
+  Sound.octagonHit();
+  emitShapeFromOctagon(amount);
+}
+
+function emitShapeFromOctagon(hitDamage) {
+  if (shapes.length >= 140) return;
+  let type = 'square';
+  if (hitDamage >= 30) type = 'pentagon';
+  else if (hitDamage >= 10) type = 'triangle';
+
+  let x, y, a, tries = 0;
+  do {
+    a = Math.random() * TAU;
+    const spawnR = octagon.radius + 30;
+    x = octagon.x + Math.cos(a) * spawnR;
+    y = octagon.y + Math.sin(a) * spawnR;
+    tries++;
+  } while (player.alive && Math.hypot(x - player.x, y - player.y) < 60 && tries < 5);
+
+  spawnShape(type, x, y);
+  const last = shapes[shapes.length - 1];
+  if (last) {
+    const speed = rand(110, 180);
+    last.vx = Math.cos(a) * speed;
+    last.vy = Math.sin(a) * speed;
+    last.bounces = 0;
+  }
+  spawnParticles(x, y, '#f1c40f', 5, 40, 120);
+}
+
+// ============================================================
+//  АКСЕССУАРЫ
+// ============================================================
+const ACCESSORIES = {
+  armor_plate: { id:'armor_plate', name:'Бронеплита', icon:'🛡️', type:'passive', rarity:'common', desc:'+20% максимального здоровья', passive:s => { s.maxHp *= 1.2; } },
+  reinforced_barrel: { id:'reinforced_barrel', name:'Усиленный ствол', icon:'💪', type:'passive', rarity:'common', desc:'+20% урона пуль', passive:s => { s.bulletDamage *= 1.2; } },
+  fast_loader: { id:'fast_loader', name:'Быстрый затвор', icon:'⚡', type:'passive', rarity:'common', desc:'+20% скорости стрельбы', passive:s => { s.reloadTime *= 0.8; } },
+  turbo_engine: { id:'turbo_engine', name:'Турбо-двигатель', icon:'🚀', type:'passive', rarity:'common', desc:'+18% скорости движения', passive:s => { s.speed *= 1.18; } },
+  long_barrel: { id:'long_barrel', name:'Длинный ствол', icon:'📏', type:'passive', rarity:'common', desc:'+30% скорости пуль, +15% дальности', passive:s => { s.bulletSpeed *= 1.3; s.bulletLife *= 1.15; } },
+  big_rounds: { id:'big_rounds', name:'Крупный калибр', icon:'🔵', type:'passive', rarity:'uncommon', desc:'+30% размера пуль, +15% урона', passive:s => { s.bulletRadius *= 1.3; s.bulletDamage *= 1.15; } },
+  regenerator: { id:'regenerator', name:'Регенератор', icon:'💚', type:'passive', rarity:'uncommon', desc:'+3 HP/сек к регенерации', passive:s => { s.regenFlat += 3.0; } },
+  vampire: { id:'vampire', name:'Вампир', icon:'🩸', type:'passive', rarity:'rare', desc:'Лечит 8% нанесённого урона', passive:s => { s.lifesteal = (s.lifesteal||0) + 0.08; } },
+  shield_core: { id:'shield_core', name:'Ядро щита', icon:'🔰', type:'passive', rarity:'uncommon', desc:'Поглощает 25% получаемого урона', passive:s => { s.damageResist = (s.damageResist||0) + 0.25; } },
+  multi_barrel: { id:'multi_barrel', name:'Доп. ствол', icon:'🔫', type:'passive', rarity:'rare', desc:'Добавляет дополнительный ствол сзади', passive:s => { s.extraBarrel = true; } },
+  explosive_rounds: { id:'explosive_rounds', name:'Разрывные пули', icon:'💥', type:'passive', rarity:'rare', desc:'Пули взрываются при попадании', passive:s => { s.explosive = true; } },
+  piercing: { id:'piercing', name:'Бронебойные', icon:'🎯', type:'passive', rarity:'uncommon', desc:'Пули пробивают 1 цель', passive:s => { s.pierce = (s.pierce||0) + 1; } },
+  berserker: { id:'berserker', name:'Берсерк', icon:'😡', type:'passive', rarity:'rare', desc:'+35% урона при HP ниже 50%', conditional:(s,p) => { if (p.hp < p.maxHp*0.5) s.bulletDamage *= 1.35; } },
+  speed_demon: { id:'speed_demon', name:'Скоростной демон', icon:'👟', type:'passive', rarity:'rare', desc:'+25% скорости при HP ниже 50%', conditional:(s,p) => { if (p.hp < p.maxHp*0.5) s.speed *= 1.25; } },
+  collector: { id:'collector', name:'Коллекционер', icon:'📦', type:'passive', rarity:'uncommon', desc:'+30% получаемого опыта', passive:s => { s.xpMult = (s.xpMult||1) * 1.3; } },
+
+  dash: { id:'dash', name:'Рывок', icon:'💨', type:'active', rarity:'common', desc:'Быстрый рывок вперёд', cooldown:8, activate:g => { g.player.dashTime = 0.25; } },
+  shield_bubble: { id:'shield_bubble', name:'Щит', icon:'🔰', type:'active', rarity:'uncommon', desc:'Неуязвимость на 1.5 сек', cooldown:15, activate:g => { g.player.invulnTime = 1.5; spawnParticles(g.player.x, g.player.y, '#3498db', 12, 60, 200); } },
+  damage_zone: { id:'damage_zone', name:'Зона урона', icon:'🔥', type:'active', rarity:'uncommon', desc:'Зона вокруг танка наносит урон врагам 4 сек', cooldown:12, activate:g => { g.zones.push({ x:g.player.x, y:g.player.y, radius:160*g.stats.zoneSize, damage:20*g.stats.zonePower, slow:0, duration:4, life:4, follow:true, color:'#e74c3c' }); } },
+  slow_zone: { id:'slow_zone', name:'Зона замедления', icon:'❄️', type:'active', rarity:'uncommon', desc:'Замедляет врагов в зоне 4 сек', cooldown:12, activate:g => { g.zones.push({ x:g.player.x, y:g.player.y, radius:160*g.stats.zoneSize, damage:5*g.stats.zonePower, slow:0.5, duration:4, life:4, follow:true, color:'#3498db' }); } },
+  heal_burst: { id:'heal_burst', name:'Лечение', icon:'💖', type:'active', rarity:'uncommon', desc:'Мгновенно восстанавливает 40% HP', cooldown:15, activate:g => { g.player.hp = Math.min(g.player.maxHp, g.player.hp + g.player.maxHp*0.4); spawnParticles(g.player.x, g.player.y, '#2ecc71', 15, 60, 200); } },
+  nova: { id:'nova', name:'Нова', icon:'⚡', type:'active', rarity:'common', desc:'Отталкивает и ранит врагов вокруг', cooldown:10, activate:g => { const R = 200*g.stats.zoneSize; for (const e of g.enemies) { const dx=e.x-g.player.x, dy=e.y-g.player.y, d=Math.hypot(dx,dy); if (d < R && d > 0.01) { const f = (1 - d/R) * 240; e.x += (dx/d)*f; e.y += (dy/d)*f; e.hp -= 20*g.stats.zonePower; if (e.hp <= 0) g.killEnemy(e, g.player); } } spawnParticles(g.player.x, g.player.y, '#f39c12', 22, 100, 340); Sound.explosion(); } },
+  turret: { id:'turret', name:'Турель', icon:'🔫', type:'active', rarity:'rare', desc:'Ставит турель на 8 сек', cooldown:20, activate:g => { g.turrets.push({ x:g.player.x, y:g.player.y, angle:g.player.angle, life:8, reload:0, reloadTime:0.5, damage:10*g.stats.zonePower, radius:16 }); } },
+  mine: { id:'mine', name:'Мина', icon:'💣', type:'active', rarity:'common', desc:'Оставляет мину на 20 сек', cooldown:6, activate:g => { g.mines.push({ x:g.player.x, y:g.player.y, radius:28, damage:40*g.stats.zonePower, armed:0.5, life:20 }); } },
+  overdrive: { id:'overdrive', name:'Перегрузка', icon:'🔥', type:'active', rarity:'rare', desc:'+60% скорости стрельбы на 3 сек', cooldown:15, activate:g => { g.player.overdriveTime = 3; } },
+  teleport: { id:'teleport', name:'Телепорт', icon:'✨', type:'active', rarity:'rare', desc:'Мгновенный прыжок вперёд', cooldown:10, activate:g => { const d = 300*g.stats.zoneSize; g.player.x = clamp(g.player.x + Math.cos(g.player.angle)*d, -ARENA+30, ARENA-30); g.player.y = clamp(g.player.y + Math.sin(g.player.angle)*d, -ARENA+30, ARENA-30); spawnParticles(g.player.x, g.player.y, '#9b59b6', 20, 80, 250); } },
+
+  zone_amplifier: { id:'zone_amplifier', name:'Усилитель зон', icon:'📡', type:'modifier', rarity:'uncommon', desc:'+50% размер всех зон', passive:s => { s.zoneSize *= 1.5; } },
+  zone_power: { id:'zone_power', name:'Мощь зон', icon:'🌀', type:'modifier', rarity:'rare', desc:'+50% сила зон', passive:s => { s.zonePower *= 1.5; } },
+  ability_haste: { id:'ability_haste', name:'Ускорение способностей', icon:'⏱️', type:'modifier', rarity:'rare', desc:'−25% перезарядка способностей', passive:s => { s.abilityHaste *= 1.33; } },
+  barrel_enhancer: { id:'barrel_enhancer', name:'Усилитель стволов', icon:'🔧', type:'modifier', rarity:'uncommon', desc:'+15% урона пуль', passive:s => { s.bulletDamage *= 1.15; } },
+  fault_line: { id:'fault_line', name:'Линия разлома', icon:'🌌', type:'modifier', rarity:'rare', desc:'Пули создают зону при попадании', passive:s => { s.faultLine = true; } },
+
+  armor_instructor: { id:'armor_instructor', name:'Броневой инструктор', icon:'🎓', type:'passive', rarity:'uncommon', desc:'+3 единицы HP', unitBonus:{ maxHp: 3 } },
+  battle_instructor: { id:'battle_instructor', name:'Боевой инструктор', icon:'🎯', type:'passive', rarity:'uncommon', desc:'+3 единицы урона', unitBonus:{ damage: 3 } },
+  artillery_trainer: { id:'artillery_trainer', name:'Артиллерийский тренер', icon:'📡', type:'passive', rarity:'uncommon', desc:'+3 единицы скорости пуль', unitBonus:{ bulletSpeed: 3 } },
+  engineer_mentor: { id:'engineer_mentor', name:'Инженер-наставник', icon:'⚙️', type:'passive', rarity:'uncommon', desc:'+3 единицы скорострельности', unitBonus:{ reloadTime: 3 } },
+  sports_coach: { id:'sports_coach', name:'Спортивный тренер', icon:'🏃', type:'passive', rarity:'uncommon', desc:'+3 единицы скорости движения', unitBonus:{ speed: 3 } },
+  caliber_trainer: { id:'caliber_trainer', name:'Тренер по калибру', icon:'🔩', type:'passive', rarity:'uncommon', desc:'+3 единицы размера пуль', unitBonus:{ size: 3 } },
+  universal_trainer: { id:'universal_trainer', name:'Универсальный тренер', icon:'⭐', type:'passive', rarity:'rare', desc:'+1 ко всем характеристикам', unitBonus:{ maxHp:1, damage:1, bulletSpeed:1, reloadTime:1, speed:1, size:1 } },
+};
+
+// ============================================================
+//  ТАНКИ
+// ============================================================
+const TANK_TYPES = {
+  basic: { name:'Базовый', desc:'Стандартный танк', barrels:[{angle:0,length:1.4,width:0.55}], stats:{} },
+  twin: { name:'Двойной', desc:'2 ствола, выше скорострельность', barrels:[{angle:-0.13,length:1.3,width:0.45},{angle:0.13,length:1.3,width:0.45}], stats:{ reloadTime:0.85, bulletDamage:0.7 } },
+  sniper: { name:'Снайпер', desc:'Дальний, высокий урон', barrels:[{angle:0,length:2.2,width:0.38}], stats:{ reloadTime:1.6, bulletDamage:1.8, bulletSpeed:1.5, bulletLife:1.4 } },
+  machine_gun: { name:'Пулемёт', desc:'Быстрая стрельба, разброс', barrels:[{angle:0,length:1.4,width:0.7}], stats:{ reloadTime:0.5, bulletDamage:0.55, bulletSpeed:1.2, spread:0.25 } },
+  triple_twin: { name:'Тройной', desc:'3 ствола, высокий урон', barrels:[{angle:-0.28,length:1.3,width:0.4},{angle:0,length:1.3,width:0.4},{angle:0.28,length:1.3,width:0.4}], stats:{ reloadTime:0.75, bulletDamage:0.6 } },
+  battleship: { name:'Линкор', desc:'Стволы вперёд и назад', barrels:[{angle:0,length:1.4,width:0.5},{angle:Math.PI,length:1.4,width:0.5}], stats:{ reloadTime:1.2, bulletDamage:0.75 } },
+  spread_shot: { name:'Дробовик', desc:'5 стволов веером', barrels:[{angle:-0.35,length:1.3,width:0.36},{angle:-0.18,length:1.3,width:0.36},{angle:0,length:1.3,width:0.36},{angle:0.18,length:1.3,width:0.36},{angle:0.35,length:1.3,width:0.36}], stats:{ reloadTime:1.5, bulletDamage:0.5, spread:0.12 } },
+  assassin: { name:'Ассасин', desc:'Огромный урон, очень медленный', barrels:[{angle:0,length:2.8,width:0.28}], stats:{ reloadTime:2.0, bulletDamage:2.5, bulletSpeed:2.0, bulletLife:1.6 } },
+  hunter: { name:'Охотник', desc:'Дальний, точный', barrels:[{angle:0,length:1.9,width:0.55}], stats:{ reloadTime:1.0, bulletDamage:1.4, bulletSpeed:1.3 } },
+  destroyer: { name:'Разрушитель', desc:'Тяжёлые снаряды', barrels:[{angle:0,length:1.8,width:1.15}], stats:{ reloadTime:2.2, bulletDamage:3.5, bulletSpeed:1.3, bulletRadius:2.2 } },
+  gunner: { name:'Стрелок', desc:'2 ствола, очень быстро', barrels:[{angle:-0.1,length:1.3,width:0.32},{angle:0.1,length:1.3,width:0.32}], stats:{ reloadTime:0.35, bulletDamage:0.45, bulletSpeed:1.3 } },
+  sprayer: { name:'Распылитель', desc:'Шквал пуль, большой разброс', barrels:[{angle:0,length:1.4,width:0.7}], stats:{ reloadTime:0.3, bulletDamage:0.4, bulletSpeed:1.5, spread:0.4 } },
+};
+const EVOLUTION_TREE = {
+  basic:      { level:5,  next:['twin','sniper','machine_gun'] },
+  twin:       { level:10, next:['triple_twin','battleship','spread_shot'] },
+  sniper:     { level:10, next:['assassin','hunter'] },
+  machine_gun:{ level:10, next:['destroyer','gunner','sprayer'] },
+};
+
+// ============================================================
+//  СОХРАНЕНИЯ
+// ============================================================
+let saveData = { owned: [], equipped: [null,null,null], totalGames:0, bestLevel:1, totalKills:0 };
+function loadSave() {
+  try { const raw = localStorage.getItem('diep_save_v2'); if (raw) Object.assign(saveData, JSON.parse(raw)); } catch(e){}
+  if (!saveData.owned || saveData.owned.length === 0) {
+    const commons = Object.values(ACCESSORIES).filter(a => a.rarity === 'common');
+    for (let i=0;i<3;i++) {
+      const a = commons[Math.floor(Math.random()*commons.length)];
+      if (!saveData.owned.includes(a.id)) saveData.owned.push(a.id);
+    }
+    saveData.equipped = [saveData.owned[0] || null, saveData.owned[1] || null, saveData.owned[2] || null];
+    saveGame();
+  }
+}
+function saveGame() { try { localStorage.setItem('diep_save_v2', JSON.stringify(saveData)); } catch(e){} }
+
+function saveProgress() {
+  if (gameState !== 'playing' || !player.alive) return;
+  try {
+    const data = {
+      v: 2, time: Date.now(),
+      player: {
+        x: player.x, y: player.y, angle: player.angle,
+        hp: player.hp,
+        tankType: player.tankType,
+        xp: player.xp, level: player.level, xpToNext: player.xpToNext,
+        upgrades: {...player.upgrades},
+        equipped: [...player.equipped],
+        cooldowns: [...player.cooldowns],
+      },
+      shapes: shapes.map(s => ({
+        x: s.x, y: s.y, type: s.type, hp: s.hp, maxHp: s.maxHp,
+        xp: s.xp, angle: s.angle, vx: s.vx, vy: s.vy,
+        mut: s.mutations.map(m => m.id),
+        bounces: s.bounces || 0,
+      })),
+      enemies: enemies.map(e => ({
+        x: e.x, y: e.y, angle: e.angle,
+        hp: e.hp, maxHp: e.maxHp, regen: e.regen,
+        tankType: e.tankType, color: e.color,
+        speed: e.speed, reloadTime: e.reloadTime,
+        bulletSpeed: e.bulletSpeed, bulletDamage: e.bulletDamage,
+        bulletRadius: e.bulletRadius, bulletLife: e.bulletLife,
+        xp: e.xp, _level: e._level,
+        hunger: e.hunger, botXp: e.botXp || 0, botXpNext: e.botXpNext || 100,
+      })),
+      octagon: {
+        hp: octagon.hp, totalDamageTaken: octagon.totalDamageTaken,
+        angle: octagon.angle,
+      },
+      camera: { x: camera.x, y: camera.y },
+    };
+    localStorage.setItem('diep_progress_v1', JSON.stringify(data));
+  } catch(e) {}
+}
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem('diep_progress_v1');
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    if (!d || (d.v !== 1 && d.v !== 2)) return null;
+    return d;
+  } catch(e) { return null; }
+}
+function clearProgress() {
+  try { localStorage.removeItem('diep_progress_v1'); } catch(e) {}
+}
+function restoreFromSave() {
+  const data = loadProgress();
+  if (!data) return false;
+  try {
+    const p = data.player;
+    player.x = p.x; player.y = p.y; player.angle = p.angle;
+    player.tankType = p.tankType;
+    player.xp = p.xp; player.level = p.level; player.xpToNext = p.xpToNext;
+    player.upgrades = {...p.upgrades};
+    player.equipped = [...p.equipped];
+    player.cooldowns = [...p.cooldowns];
+    player.alive = true;
+    player.reload = 0;
+    player.dashTime = 0; player.invulnTime = 0; player.overdriveTime = 0;
+    player.stats = computeStats();
+    player.maxHp = player.stats.maxHp;
+    player.hp = Math.min(p.hp, player.maxHp);
+    player.radius = 22 + Math.min(16, (player.level - 1) * 0.75);
+
+    shapes = (data.shapes || []).map(s => {
+      const muts = (s.mut || []).map(id => MUTATIONS.find(m => m.id === id)).filter(Boolean);
+      const t = SHAPE_TYPES[s.type];
+      return {
+        ...s, mutations: muts,
+        sides: t.sides, radius: t.radius, color: t.color,
+        spin: rand(-t.spin, t.spin),
+        bounces: s.bounces || 0,
+      };
+    });
+
+    enemies = (data.enemies || []).map(e => {
+      const ne = { ...e };
+      ne.id = 'bot_' + (nextBotId++);
+      ne.team = 'bot_' + nextBotId;
+      ne.radius = 22 + Math.min(16, ((e._level || 1) - 1) * 0.75);
+      ne.slowTime = 0;
+      ne.reload = rand(0.6, 1.8);
+      ne.hunger = e.hunger !== undefined ? e.hunger : rand(30, 60);
+      ne.botXp = e.botXp || 0;
+      ne.botXpNext = e.botXpNext || 100;
+      ne.ai = createBotAI();
+      return ne;
+    });
+
+    octagon.hp = data.octagon.hp;
+    octagon.totalDamageTaken = data.octagon.totalDamageTaken;
+    octagon.angle = data.octagon.angle;
+    octagon.lastHitTime = 0;
+
+    camera.x = data.camera.x;
+    camera.y = data.camera.y;
+
+    bullets = []; particles = []; zones = []; turrets = []; mines = [];
+    pendingUpgrades = [];
+    enemySpawnTimer = 10;
+
+    hideAllOverlays();
+    setHudVisible(true);
+    gameState = 'playing';
+    updateHud();
+    renderHudSlots();
+    return true;
+  } catch(e) { console.error(e); return false; }
+}
+
+// ============================================================
+//  ИГРОК
+// ============================================================
+const BASE_STATS = {
+  maxHp:100, speed:260, bulletDamage:12, bulletSpeed:640,
+  bulletLife:1.4, bulletRadius:6, reloadTime:0.35, spread:0,
+  zoneSize:1, zonePower:1, abilityHaste:1, xpMult:1, regen: 0, regenFlat: 0,
+};
+
+const player = {
+  id:'player', team:'player',
+  x:-950, y:-950, angle:0, radius:22,
+  hp:100, maxHp:100, alive:true,
+  tankType:'basic',
+  xp:0, level:1, xpToNext:100,
+  upgrades:{ maxHp:0, damage:0, bulletSpeed:0, reloadTime:0, speed:0, size:0 },
+  equipped:[null,null,null],
+  cooldowns:[0,0,0],
+  reload:0,
+  dashTime:0, invulnTime:0, overdriveTime:0,
+  stats:{...BASE_STATS},
+};
+
+let bullets = [], shapes = [], enemies = [], particles = [], zones = [], turrets = [], mines = [];
+
+// ============================================================
+//  ВВОД
+// ============================================================
+const keys = {};
+const mouse = { x:W/2, y:H/2, down:false };
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'Space') e.preventDefault();
+  if (e.code === 'KeyM') {
+    const on = Sound.toggle();
+    document.getElementById('muteBtn').textContent = on ? '🔊' : '🔇';
+  }
+  if (e.code === 'Tab') {
+    e.preventDefault();
+    document.getElementById('statsPanel').classList.toggle('hidden');
+  }
+  if (gameState === 'playing') {
+    const idx = ['Digit1','Digit2','Digit3'].indexOf(e.code);
+    if (idx >= 0) activateSlot(idx);
+  }
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+canvas.addEventListener('mousedown', e => { if (e.button === 0) mouse.down = true; });
+addEventListener('mouseup', e => { if (e.button === 0) mouse.down = false; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+document.getElementById('muteBtn').onclick = () => {
+  const on = Sound.toggle();
+  document.getElementById('muteBtn').textContent = on ? '🔊' : '🔇';
+};
+addEventListener('beforeunload', () => { if (gameState === 'playing') saveProgress(); });
+
+let gameState = 'menu';
+let pendingUpgrades = [];
+let selectedSlot = 0;
+
+// ============================================================

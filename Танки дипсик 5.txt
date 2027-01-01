@@ -1,0 +1,447 @@
+//  ОТРИСОВКА
+// ============================================================
+function draw() {
+  ctx.fillStyle = '#141414';
+  ctx.fillRect(0, 0, W, H);
+
+  if (gameState === 'menu') return;
+
+  ctx.save();
+  ctx.translate(W/2, H/2);
+  ctx.scale(camera.zoom, camera.zoom);
+  ctx.translate(-camera.x, -camera.y);
+
+  drawGrid();
+  ctx.strokeStyle = '#3a3a3a'; ctx.lineWidth = 10;
+  ctx.strokeRect(-ARENA, -ARENA, ARENA*2, ARENA*2);
+
+  for (const z of zones) {
+    const alpha = 0.25 * clamp(z.life / z.duration, 0, 1);
+    const grd = ctx.createRadialGradient(z.x, z.y, 0, z.x, z.y, z.radius);
+    grd.addColorStop(0, hexToRgba(z.color, alpha * 1.5));
+    grd.addColorStop(1, hexToRgba(z.color, 0));
+    ctx.fillStyle = grd;
+    ctx.beginPath(); ctx.arc(z.x, z.y, z.radius, 0, TAU); ctx.fill();
+    ctx.strokeStyle = hexToRgba(z.color, alpha * 3);
+    ctx.lineWidth = 3; ctx.stroke();
+  }
+  for (const m of mines) {
+    ctx.beginPath(); ctx.arc(m.x, m.y, m.radius, 0, TAU);
+    ctx.fillStyle = m.armed > 0 ? '#555' : '#e74c3c';
+    ctx.fill();
+    ctx.strokeStyle = '#111'; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  drawOctagon();
+  for (const s of shapes) drawShape(s);
+
+  for (const t of turrets) {
+    ctx.save(); ctx.translate(t.x, t.y); ctx.rotate(t.angle);
+    ctx.fillStyle = '#7f8c8d'; ctx.strokeStyle = '#2c3e50'; ctx.lineWidth = 2;
+    ctx.fillRect(0, -6, t.radius * 1.5, 12); ctx.strokeRect(0, -6, t.radius * 1.5, 12);
+    ctx.beginPath(); ctx.arc(0, 0, t.radius, 0, TAU);
+    ctx.fillStyle = '#3498db'; ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  for (const e of enemies) drawTank(e, e.color, darken(e.color, 0.4));
+
+  for (const b of bullets) {
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.radius, 0, TAU);
+    ctx.fillStyle = b.color; ctx.fill();
+    ctx.strokeStyle = b.owner === player ? '#ffe066' : '#ff8a80';
+    ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  for (const p of particles) {
+    ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, TAU);
+    ctx.fillStyle = p.color; ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  if (player.alive) {
+    if (player.invulnTime > 0) {
+      ctx.save(); ctx.globalAlpha = 0.4 + Math.sin(performance.now()/80)*0.3;
+      ctx.beginPath(); ctx.arc(player.x, player.y, player.radius + 12, 0, TAU);
+      ctx.strokeStyle = '#3498db'; ctx.lineWidth = 4; ctx.stroke();
+      ctx.restore();
+    }
+    drawTank(player, '#3498db', '#1f618d');
+  }
+
+  ctx.restore();
+  drawMinimap();
+
+  if (player.alive && player.hp / player.maxHp < 0.3) {
+    const a = (1 - player.hp / (player.maxHp * 0.3)) * 0.35;
+    const grd = ctx.createRadialGradient(W/2, H/2, Math.min(W,H)*0.3, W/2, H/2, Math.max(W,H)*0.7);
+    grd.addColorStop(0, 'rgba(231,76,60,0)');
+    grd.addColorStop(1, `rgba(231,76,60,${a})`);
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+function drawGrid() {
+  const gs = 50;
+  const left = camera.x - W/2/camera.zoom;
+  const right = camera.x + W/2/camera.zoom;
+  const top = camera.y - H/2/camera.zoom;
+  const bottom = camera.y + H/2/camera.zoom;
+  const sx = Math.floor(left/gs)*gs, sy = Math.floor(top/gs)*gs;
+  ctx.strokeStyle = '#1f1f1f'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x=sx; x<=right; x+=gs) { ctx.moveTo(x, top); ctx.lineTo(x, bottom); }
+  for (let y=sy; y<=bottom; y+=gs) { ctx.moveTo(left, y); ctx.lineTo(right, y); }
+  ctx.stroke();
+}
+
+function drawOctagon() {
+  ctx.save();
+  ctx.translate(octagon.x, octagon.y);
+  ctx.rotate(octagon.angle);
+  const tier = getOctagonTier();
+  const colors = ['#3a3a3a', '#4a3a3a', '#5a3030', '#7a2020'];
+  const sinceHit = (performance.now() - octagon.lastHitTime) / 1000;
+  if (sinceHit < 0.4) { ctx.shadowColor = '#f1c40f'; ctx.shadowBlur = 30 * (1 - sinceHit / 0.4); }
+  ctx.beginPath();
+  for (let i = 0; i < octagon.sides; i++) {
+    const a = (i / octagon.sides) * TAU - Math.PI / 2;
+    const px = Math.cos(a) * octagon.radius;
+    const py = Math.sin(a) * octagon.radius;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = colors[tier];
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#f1c40f'; ctx.lineWidth = 6; ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, octagon.radius * 0.65, 0, TAU);
+  ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, octagon.radius * 0.35, 0, TAU);
+  ctx.strokeStyle = 'rgba(255,255,255,0.1)'; ctx.lineWidth = 2; ctx.stroke();
+  const pulse = 1 + Math.sin(performance.now() / 300) * 0.08;
+  ctx.beginPath(); ctx.arc(0, 0, octagon.radius * 0.18 * pulse, 0, TAU);
+  ctx.fillStyle = '#f1c40f'; ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 13px Arial'; ctx.textAlign = 'center';
+  ctx.shadowColor = '#000'; ctx.shadowBlur = 4;
+  ctx.fillText(`Урон: ${Math.round(octagon.totalDamageTaken)} · Фигур: ${shapes.length}`, octagon.x, octagon.y - octagon.radius - 12);
+  ctx.restore();
+}
+
+function drawMinimap() {
+  const size = 130, margin = 12;
+  const x = W - size - margin, y = 70;
+  ctx.save();
+  ctx.fillStyle = 'rgba(20, 20, 20, 0.85)';
+  ctx.fillRect(x, y, size, size);
+  ctx.strokeStyle = '#34495e'; ctx.lineWidth = 2;
+  ctx.strokeRect(x, y, size, size);
+  const pad = 6;
+  ctx.strokeStyle = '#4a4a4a'; ctx.lineWidth = 1;
+  ctx.strokeRect(x + pad, y + pad, size - pad*2, size - pad*2);
+  const inner = size - pad*2;
+  const scale = inner / (ARENA * 2);
+  const cx = x + size/2, cy = y + size/2;
+
+  const octR = octagon.radius * scale;
+  ctx.fillStyle = '#3a3a3a'; ctx.strokeStyle = '#f1c40f'; ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * TAU - Math.PI / 2;
+    const px = cx + Math.cos(a) * octR;
+    const py = cy + Math.sin(a) * octR;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+
+  for (const s of shapes) {
+    const mx = cx + s.x * scale, my = cy + s.y * scale;
+    if (s.mutations.length > 0) {
+      const m = s.mutations[0];
+      if (m.id === 'rainbow') { const t = performance.now() / 1000; ctx.fillStyle = `hsl(${(t * 120) % 360}, 80%, 60%)`; }
+      else ctx.fillStyle = m.color;
+      ctx.fillRect(mx - 1.5, my - 1.5, 3, 3);
+    } else { ctx.fillStyle = s.color; ctx.fillRect(mx - 1, my - 1, 2, 2); }
+  }
+  for (const e of enemies) {
+    const mx = cx + e.x * scale, my = cy + e.y * scale;
+    ctx.beginPath(); ctx.arc(mx, my, 3, 0, TAU);
+    ctx.fillStyle = e.hunger > 80 ? '#f39c12' : '#e74c3c'; ctx.fill();
+  }
+  for (const z of zones) {
+    const mx = cx + z.x * scale, my = cy + z.y * scale;
+    const mr = Math.max(2, z.radius * scale);
+    ctx.beginPath(); ctx.arc(mx, my, mr, 0, TAU);
+    ctx.fillStyle = hexToRgba(z.color, 0.35); ctx.fill();
+  }
+  if (player.alive) {
+    const mx = cx + player.x * scale, my = cy + player.y * scale;
+    ctx.beginPath(); ctx.arc(mx, my, 4, 0, TAU);
+    ctx.fillStyle = '#3498db'; ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawShape(s) {
+  ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.angle);
+  ctx.beginPath();
+  for (let i=0;i<s.sides;i++) {
+    const a = (i/s.sides)*TAU - Math.PI/2;
+    const px = Math.cos(a)*s.radius, py = Math.sin(a)*s.radius;
+    if (i===0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  let fillColor = s.color, strokeColor = 'rgba(0,0,0,0.4)', lineWidth = 3, glow = null;
+  if (s.mutations.length > 0) {
+    const m = s.mutations[0];
+    if (m.id === 'rainbow') { const t = performance.now() / 1000; fillColor = `hsl(${(t * 120) % 360}, 80%, 60%)`; }
+    else fillColor = m.color;
+    glow = fillColor; lineWidth = 4;
+    if (s.mutations.length === 2) {
+      const m2 = s.mutations[1];
+      if (m2.id === 'rainbow') { const t = performance.now() / 1000; strokeColor = `hsl(${(t * 120 + 180) % 360}, 80%, 60%)`; }
+      else strokeColor = m2.color;
+    } else strokeColor = 'rgba(0,0,0,0.5)';
+  }
+  if (glow) { ctx.shadowColor = glow; ctx.shadowBlur = s.mutations.some(x => x.id === 'legendary') ? 18 : 10; }
+  ctx.fillStyle = fillColor; ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = strokeColor; ctx.lineWidth = lineWidth; ctx.stroke();
+  if (s.hp < s.maxHp) {
+    ctx.beginPath(); ctx.arc(0, 0, s.radius*0.32, 0, TAU);
+    ctx.fillStyle = `rgba(255,255,255,${0.7 * s.hp/s.maxHp})`; ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawTank(t, bodyColor, strokeColor) {
+  ctx.save(); ctx.translate(t.x, t.y); ctx.rotate(t.angle);
+  const barrels = getBarrels(t.tankType || 'basic', t === player ? player.equipped : null);
+  for (const b of barrels) {
+    ctx.save(); ctx.rotate(b.angle);
+    const bw = t.radius * b.width, bl = t.radius * b.length;
+    ctx.fillStyle = '#7f8c8d'; ctx.strokeStyle = '#2c3e50'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.rect(0, -bw/2, bl, bw); ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+  ctx.beginPath(); ctx.arc(0, 0, t.radius, 0, TAU);
+  ctx.fillStyle = bodyColor; ctx.fill();
+  ctx.strokeStyle = strokeColor; ctx.lineWidth = 4; ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, t.radius*0.62, 0, TAU);
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.restore();
+
+  if (t === player) {
+    const w = Math.max(54, t.radius * 2.4);
+    const h = 8;
+    const x = t.x - w/2;
+    const y = t.y - t.radius - 24;
+    const pct = clamp(t.hp / t.maxHp, 0, 1);
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
+    let color = '#2ecc71';
+    if (pct < 0.3) color = '#e74c3c';
+    else if (pct < 0.6) color = '#f39c12';
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w * pct, h);
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+    ctx.strokeRect(x - 2, y - 2, w + 4, h + 4);
+    ctx.save();
+    ctx.font = 'bold 12px Arial';
+    ctx.textAlign = 'center';
+    ctx.shadowColor = '#000'; ctx.shadowBlur = 4;
+    ctx.fillStyle = '#fff';
+    ctx.fillText(`${Math.ceil(t.hp)}/${Math.round(t.maxHp)}`, t.x, y - 6);
+    ctx.restore();
+  } else if (t.hp < t.maxHp || (t.hunger !== undefined && t.hunger > 60)) {
+    const w = 44, h = 6;
+    const x = t.x - w/2, y = t.y - t.radius - 16;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x-1, y-1, w+2, h+2);
+    ctx.fillStyle = '#e74c3c';
+    ctx.fillRect(x, y, w * clamp(t.hp/t.maxHp, 0, 1), h);
+    if (t.hunger !== undefined && t.hunger > 60) {
+      const hy = y + h + 2;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x-1, hy-1, w+2, 4);
+      ctx.fillStyle = t.hunger >= 95 ? '#e74c3c' : '#f39c12';
+      ctx.fillRect(x, hy, w * clamp(t.hunger / 100, 0, 1), 2);
+    }
+  }
+}
+
+function hexToRgba(hex, a) {
+  const r = parseInt(hex.slice(1,3), 16);
+  const g = parseInt(hex.slice(3,5), 16);
+  const b = parseInt(hex.slice(5,7), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+function darken(hex, f) {
+  const r = Math.floor(parseInt(hex.slice(1,3),16) * (1-f));
+  const g = Math.floor(parseInt(hex.slice(3,5),16) * (1-f));
+  const b = Math.floor(parseInt(hex.slice(5,7),16) * (1-f));
+  return `rgb(${r},${g},${b})`;
+}
+
+// ============================================================
+//  МЕНЮ
+// ============================================================
+function renderMenu() {
+  const slotsEl = document.getElementById('slots');
+  slotsEl.innerHTML = '';
+  for (let i=0;i<3;i++) {
+    const slot = document.createElement('div');
+    slot.className = 'slot';
+    if (i === selectedSlot) slot.classList.add('selected');
+    const accId = saveData.equipped[i];
+    if (accId) {
+      slot.classList.add('filled');
+      const acc = ACCESSORIES[accId];
+      slot.innerHTML = `<div class="icon">${acc.icon}</div><div class="x" data-slot="${i}">×</div>`;
+      slot.onclick = (e) => {
+        Sound.ui();
+        if (e.target.classList.contains('x')) { saveData.equipped[i] = null; saveGame(); renderMenu(); return; }
+        selectedSlot = i; renderMenu();
+      };
+      slot.onmouseenter = () => showAccInfo(acc);
+    } else slot.onclick = () => { Sound.ui(); selectedSlot = i; renderMenu(); };
+    slotsEl.appendChild(slot);
+  }
+  const invEl = document.getElementById('inventory');
+  invEl.innerHTML = '';
+  for (const accId of saveData.owned) {
+    const acc = ACCESSORIES[accId];
+    if (!acc) continue;
+    const el = document.createElement('div');
+    el.className = 'inv-item ' + acc.rarity;
+    el.textContent = acc.icon;
+    if (saveData.equipped.includes(accId)) el.classList.add('equipped');
+    el.title = acc.name + ' — ' + acc.desc;
+    el.onmouseenter = () => showAccInfo(acc);
+    el.onclick = () => {
+      Sound.ui();
+      if (saveData.equipped.includes(accId)) saveData.equipped[saveData.equipped.indexOf(accId)] = null;
+      else saveData.equipped[selectedSlot] = accId;
+      saveGame(); renderMenu();
+    };
+    invEl.appendChild(el);
+  }
+  const total = Object.keys(ACCESSORIES).length;
+  document.getElementById('menuStats').textContent =
+    `Игр: ${saveData.totalGames} · Лучший уровень: ${saveData.bestLevel} · Убийств: ${saveData.totalKills} · Аксессуаров: ${saveData.owned.length}/${total}`;
+}
+function showAccInfo(acc) {
+  const el = document.getElementById('acc-info');
+  const typeLabel = { passive:'Пассивный', active:'Активный', modifier:'Модификатор' }[acc.type];
+  const rarityLabel = { common:'обычный', uncommon:'необычный', rare:'редкий' }[acc.rarity];
+  el.innerHTML = `<b>${acc.name}</b> <span style="color:#7f8c8d">[${typeLabel}, ${rarityLabel}]</span><br>${acc.desc}`;
+}
+
+// ============================================================
+//  ЗАПУСК
+// ============================================================
+function setHudVisible(v) {
+  document.getElementById('hud').style.display = v ? 'block' : 'none';
+  document.getElementById('hud-slots').style.display = v ? 'flex' : 'none';
+  document.getElementById('help').style.display = v ? 'block' : 'none';
+  if (v) document.getElementById('statsPanel').classList.remove('hidden');
+  else document.getElementById('statsPanel').classList.add('hidden');
+}
+
+function startNewGame() {
+  Sound.ui();
+  clearProgress();
+  player.x = -950; player.y = -950; player.angle = 0;
+  player.tankType = 'basic';
+  player.upgrades = { maxHp:0, damage:0, bulletSpeed:0, reloadTime:0, speed:0, size:0 };
+  player.xp = 0; player.level = 1; player.xpToNext = 100;
+  player.equipped = [...saveData.equipped];
+  player.cooldowns = [0,0,0];
+  player.reload = 0;
+  player.dashTime = 0; player.invulnTime = 0; player.overdriveTime = 0;
+  player.alive = true;
+  player.stats = computeStats();
+  player.maxHp = player.stats.maxHp;
+  player.hp = player.maxHp;
+  player.radius = 22;
+
+  bullets = []; shapes = []; enemies = []; particles = []; zones = []; turrets = []; mines = [];
+  pendingUpgrades = [];
+  camera.x = player.x; camera.y = player.y;
+  enemySpawnTimer = 8;
+  nextBotId = 1;
+
+  octagon.hp = octagon.maxHp = 50000;
+  octagon.totalDamageTaken = 0;
+  octagon.angle = 0;
+  octagon.lastHitTime = 0;
+
+  spawnEnemy(); spawnEnemy();
+
+  hideAllOverlays();
+  setHudVisible(true);
+  gameState = 'playing';
+  updateHud();
+  renderHudSlots();
+}
+
+function hideAllOverlays() {
+  ['menu','upgrade','evolve','dead'].forEach(id => document.getElementById(id).classList.remove('show'));
+}
+function hideAllOverlaysExceptHud() {
+  ['upgrade','evolve','dead'].forEach(id => document.getElementById(id).classList.remove('show'));
+  document.getElementById('menu').classList.remove('show');
+}
+function showMenu() {
+  Sound.ui();
+  hideAllOverlays();
+  document.getElementById('menu').classList.add('show');
+  setHudVisible(false);
+  gameState = 'menu';
+  bullets = []; shapes = []; enemies = []; particles = []; zones = []; turrets = []; mines = [];
+  document.getElementById('hud-slots').innerHTML = '';
+  renderMenu();
+  const hasSave = !!loadProgress();
+  document.getElementById('continueBtn').style.display = hasSave ? 'inline-block' : 'none';
+}
+
+document.getElementById('playBtn').onclick = () => startNewGame();
+document.getElementById('continueBtn').onclick = () => {
+  Sound.ui();
+  if (!restoreFromSave()) { alert('Не удалось загрузить сохранение, начнём заново'); startNewGame(); }
+};
+document.getElementById('againBtn').onclick = () => startNewGame();
+document.getElementById('menuBtn').onclick = () => showMenu();
+
+// ============================================================
+//  ЦИКЛ
+// ============================================================
+let lastTime = performance.now();
+let saveTimer = 0;
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  update(dt);
+  draw();
+  if (gameState === 'playing') {
+    saveTimer += dt;
+    if (saveTimer >= 2) { saveProgress(); saveTimer = 0; }
+  }
+  requestAnimationFrame(loop);
+}
+
+loadSave();
+showMenu();
+requestAnimationFrame(loop);
+
+window.GAME = { player, get enemies(){return enemies;}, get shapes(){return shapes;},
+  octagon, MUTATIONS, ACCESSORIES, TANK_TYPES, saveData, startNewGame, Sound,
+  damageOctagon, getStatUnits, computeStats, saveProgress, clearProgress };
+})();
+</script>
+</body>
+</html>

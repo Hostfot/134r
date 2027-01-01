@@ -1,0 +1,190 @@
+//  СПОСОБНОСТИ
+// ============================================================
+function activateSlot(idx) {
+  const accId = player.equipped[idx];
+  if (!accId) return;
+  const acc = ACCESSORIES[accId];
+  if (!acc || acc.type !== 'active') return;
+  if (player.cooldowns[idx] > 0) return;
+  const g = { player, zones, enemies, turrets, mines, stats: player.stats, killEnemy };
+  acc.activate(g);
+  player.cooldowns[idx] = acc.cooldown / player.stats.abilityHaste;
+  Sound.ability();
+  renderHudSlots();
+}
+function killEnemy(e, killer) {
+  const idx = enemies.indexOf(e);
+  if (idx < 0) return;
+  Sound.kill();
+  if (killer === player) {
+    addXp(e.xp);
+    saveData.totalKills++;
+  } else if (killer && killer.hunger !== undefined) {
+    addBotXp(killer, Math.max(35, e.xp * 0.5));
+    killer.hunger = Math.max(0, killer.hunger - 50);
+  }
+  spawnParticles(e.x, e.y, e.color, 20, 80, 300);
+  enemies.splice(idx, 1);
+}
+
+// ============================================================
+//  СМЕРТЬ
+// ============================================================
+function killPlayer() {
+  if (!player.alive) return;
+  player.alive = false;
+  player.hp = 0;
+  gameState = 'dead';
+  Sound.death();
+  spawnParticles(player.x, player.y, '#3498db', 30, 100, 400);
+  saveData.totalGames++;
+  saveData.bestLevel = Math.max(saveData.bestLevel, player.level);
+  clearProgress();
+
+  const drop = rollDrop();
+  const dropBox = document.getElementById('dropBox');
+  if (drop) {
+    saveData.owned.push(drop.id);
+    dropBox.style.display = 'block';
+    document.getElementById('dropIcon').textContent = drop.icon;
+    document.getElementById('dropName').textContent = drop.name;
+    document.getElementById('dropName').style.color = { common:'#95a5a6', uncommon:'#2ecc71', rare:'#f39c12' }[drop.rarity];
+    document.getElementById('dropDesc').textContent = drop.desc;
+  } else {
+    dropBox.style.display = 'none';
+  }
+  saveGame();
+
+  document.getElementById('deathInfo').textContent =
+    `Уровень: ${player.level} · Танк: ${TANK_TYPES[player.tankType].name}`;
+  document.getElementById('dead').classList.add('show');
+}
+function rollDrop() {
+  const roll = Math.random() * 100;
+  let rarity = roll < 70 ? 'common' : roll < 95 ? 'uncommon' : 'rare';
+  let candidates = Object.values(ACCESSORIES).filter(a => a.rarity === rarity && !saveData.owned.includes(a.id));
+  if (candidates.length === 0) candidates = Object.values(ACCESSORIES).filter(a => !saveData.owned.includes(a.id));
+  if (candidates.length === 0) return null;
+  return candidates[Math.floor(Math.random()*candidates.length)];
+}
+
+// ============================================================
+//  КОЛЛИЗИИ
+// ============================================================
+function resolveShapeCollision(tank) {
+  for (const s of shapes) {
+    const dx = tank.x - s.x, dy = tank.y - s.y;
+    const d = Math.hypot(dx, dy);
+    const minD = tank.radius + s.radius;
+    if (d < minD && d > 0.001) {
+      const overlap = minD - d;
+      const nx = dx / d, ny = dy / d;
+
+      const tankPush = overlap * 0.30;
+      const shapePush = overlap * 0.70;
+      tank.x += nx * tankPush;
+      tank.y += ny * tankPush;
+      s.x -= nx * shapePush;
+      s.y -= ny * shapePush;
+
+      const vn = s.vx * nx + s.vy * ny;
+      if (vn > 0) {
+        s.vx -= 1.5 * vn * nx;
+        s.vy -= 1.5 * vn * ny;
+      }
+      const pushSpeed = overlap * 1.5;
+      s.vx -= nx * pushSpeed;
+      s.vy -= ny * pushSpeed;
+
+      const sp = Math.hypot(s.vx, s.vy);
+      const maxSp = 380;
+      if (sp > maxSp) { s.vx *= maxSp / sp; s.vy *= maxSp / sp; }
+    }
+  }
+  const lim = ARENA - tank.radius;
+  tank.x = clamp(tank.x, -lim, lim);
+  tank.y = clamp(tank.y, -lim, lim);
+}
+
+function resolveTankCollision(a, b) {
+  const dx = a.x - b.x, dy = a.y - b.y;
+  const d = Math.hypot(dx, dy);
+  const minD = a.radius + b.radius;
+  if (d < minD && d > 0.001) {
+    const overlap = minD - d;
+    const nx = dx/d, ny = dy/d;
+    a.x += nx * overlap * 0.5; a.y += ny * overlap * 0.5;
+    b.x -= nx * overlap * 0.5; b.y -= ny * overlap * 0.5;
+  }
+}
+
+function resolveOctagonCollision(tank) {
+  const dx = tank.x - octagon.x, dy = tank.y - octagon.y;
+  const d = Math.hypot(dx, dy);
+  const minD = tank.radius + octagon.radius;
+  if (d < minD && d > 0.001) {
+    const nx = dx/d, ny = dy/d;
+    tank.x = octagon.x + nx * minD;
+    tank.y = octagon.y + ny * minD;
+  }
+}
+
+function resolveShapeOctagonCollision(s) {
+  const dx = s.x - octagon.x, dy = s.y - octagon.y;
+  const d = Math.hypot(dx, dy);
+  const minD = octagon.radius + s.radius;
+  if (d < minD && d > 0.001) {
+    const nx = dx / d, ny = dy / d;
+    s.x = octagon.x + nx * minD;
+    s.y = octagon.y + ny * minD;
+    const vn = s.vx * nx + s.vy * ny;
+    if (vn < 0) {
+      s.vx -= 2 * vn * nx;
+      s.vy -= 2 * vn * ny;
+    }
+  }
+}
+
+function resolveShapeShapeCollisions() {
+  const n = shapes.length;
+  for (let i = 0; i < n; i++) {
+    const a = shapes[i];
+    if (!a) continue;
+    for (let j = i + 1; j < n; j++) {
+      const b = shapes[j];
+      if (!b) continue;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d2 = dx*dx + dy*dy;
+      const minD = a.radius + b.radius;
+      if (d2 < minD * minD && d2 > 0.0001) {
+        const d = Math.sqrt(d2);
+        const nx = dx / d, ny = dy / d;
+        const overlap = minD - d;
+        const mA = a.radius * a.radius;
+        const mB = b.radius * b.radius;
+        const mTot = mA + mB;
+        const pushA = overlap * (mB / mTot);
+        const pushB = overlap * (mA / mTot);
+        a.x -= nx * pushA; a.y -= ny * pushA;
+        b.x += nx * pushB; b.y += ny * pushB;
+
+        const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+        const vn = rvx * nx + rvy * ny;
+        if (vn < 0) {
+          const e = 0.8;
+          const jImp = -(1 + e) * vn / (1/mA + 1/mB);
+          a.vx -= jImp * nx / mA; a.vy -= jImp * ny / mA;
+          b.vx += jImp * nx / mB; b.vy += jImp * ny / mB;
+        }
+        const cap = (obj) => {
+          const sp = Math.hypot(obj.vx, obj.vy);
+          const maxSp = 400;
+          if (sp > maxSp) { obj.vx *= maxSp / sp; obj.vy *= maxSp / sp; }
+        };
+        cap(a); cap(b);
+      }
+    }
+  }
+}
+
+// ============================================================

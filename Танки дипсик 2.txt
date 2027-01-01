@@ -1,0 +1,509 @@
+//  ЕДИНИЦЫ
+// ============================================================
+const STAT_DEFS = [
+  { key:'maxHp',       icon:'❤️', name:'HP',     max:10 },
+  { key:'damage',      icon:'💥', name:'Урон',   max:10 },
+  { key:'bulletSpeed', icon:'⚡', name:'Пули',   max:10 },
+  { key:'reloadTime',  icon:'🔄', name:'Темп',   max:10 },
+  { key:'speed',       icon:'👟', name:'Бег',    max:10 },
+  { key:'size',        icon:'🎯', name:'Размер', max:10 },
+];
+function getStatUnits() {
+  const units = { ...player.upgrades };
+  for (const accId of player.equipped) {
+    if (!accId) continue;
+    const acc = ACCESSORIES[accId];
+    if (acc && acc.unitBonus) for (const k in acc.unitBonus) units[k] = (units[k] || 0) + acc.unitBonus[k];
+  }
+  return units;
+}
+function makePipsHTML(count, max = 10) {
+  let html = '';
+  const display = Math.min(count, max);
+  for (let i = 0; i < max; i++) html += `<span class="pip ${i < display ? 'filled' : ''}"></span>`;
+  return html;
+}
+
+// ============================================================
+//  СТАТЫ
+// ============================================================
+function computeStats() {
+  const s = { ...BASE_STATS };
+  s.regenFlat = 0;
+  const units = getStatUnits();
+  s.maxHp += units.maxHp * 30;
+  s.speed += units.speed * 25;
+  s.bulletDamage += units.damage * 4;
+  s.bulletSpeed += units.bulletSpeed * 80;
+  s.reloadTime *= Math.pow(0.88, units.reloadTime);
+  s.bulletRadius += units.size * 1.5;
+  s.bulletDamage += units.size * 1;
+
+  const tank = TANK_TYPES[player.tankType];
+  if (tank && tank.stats) {
+    for (const k in tank.stats) {
+      if (typeof s[k] === 'number') {
+        if (k === 'spread') s[k] += tank.stats[k];
+        else s[k] *= tank.stats[k];
+      }
+    }
+  }
+
+  for (const accId of player.equipped) {
+    if (!accId) continue;
+    const acc = ACCESSORIES[accId];
+    if (acc && acc.passive) acc.passive(s, player);
+  }
+
+  s.regen = s.maxHp * 0.025 + (s.regenFlat || 0);
+
+  for (const accId of player.equipped) {
+    if (!accId) continue;
+    const acc = ACCESSORIES[accId];
+    if (acc && acc.conditional) acc.conditional(s, player);
+  }
+  return s;
+}
+function computeStatsWithExtra(extraUnits) {
+  const saved = { ...player.upgrades };
+  for (const k in extraUnits) player.upgrades[k] = (player.upgrades[k] || 0) + extraUnits[k];
+  const result = computeStats();
+  player.upgrades = saved;
+  return result;
+}
+function getBarrels(tankType, equipped) {
+  const tank = TANK_TYPES[tankType] || TANK_TYPES.basic;
+  const barrels = [...(tank.barrels || [{angle:0,length:1.4,width:0.55}])];
+  if (equipped) {
+    for (const accId of equipped) {
+      if (accId && ACCESSORIES[accId] && ACCESSORIES[accId].id === 'multi_barrel') {
+        barrels.push({ angle:Math.PI, length:1.3, width:0.5 });
+      }
+    }
+  }
+  return barrels;
+}
+
+// ============================================================
+//  XP
+// ============================================================
+function xpToReachLevel(curLevel, curXp, curXpNext, targetLevel) {
+  if (targetLevel <= curLevel) return 0;
+  let total = curXpNext - curXp;
+  let xpNext = curXpNext;
+  for (let l = curLevel + 1; l < targetLevel; l++) {
+    xpNext = Math.floor(xpNext * 1.35 + 20);
+    total += xpNext;
+  }
+  return total;
+}
+function getEvolutionInfo() {
+  const node = EVOLUTION_TREE[player.tankType];
+  if (!node) return '★ Максимальная эволюция';
+  if (player.level >= node.level) {
+    if (node.next && node.next.length > 0) return '⚡ Готов к эволюции!';
+    return '★ Максимальная эволюция';
+  }
+  const levelsNeeded = node.level - player.level;
+  const xpNeeded = xpToReachLevel(player.level, player.xp, player.xpToNext, node.level);
+  return `Эволюция через ${levelsNeeded} ур. (${Math.round(xpNeeded)} XP)`;
+}
+
+// ============================================================
+//  ФОРМЫ
+// ============================================================
+const SHAPE_TYPES = {
+  square:   { sides:4, radius:26, hp:30, xp:12, color:'#f1c40f', drift:0, spin:0.4 },
+  triangle: { sides:3, radius:24, hp:20, xp:8,  color:'#e67e22', drift:0, spin:0.6 },
+  pentagon: { sides:5, radius:38, hp:80, xp:30, color:'#9b59b6', drift:0, spin:0.3 },
+};
+function spawnShape(type, x, y) {
+  const t = SHAPE_TYPES[type];
+  let px = x, py = y;
+  if (px === undefined) {
+    do {
+      px = rand(-ARENA+100, ARENA-100);
+      py = rand(-ARENA+100, ARENA-100);
+    } while (Math.hypot(px-player.x, py-player.y) < 80 ||
+             Math.hypot(px-octagon.x, py-octagon.y) < 240);
+  }
+  const mutations = rollMutations();
+  let hpMult = 1, xpMult = 1;
+  if (mutations.length === 1) { hpMult = mutations[0].hpMult; xpMult = mutations[0].xpMult; }
+  else if (mutations.length === 2) {
+    hpMult = mutations[0].hpMult * mutations[1].hpMult;
+    xpMult = Math.max(mutations[0].xpMult, mutations[1].xpMult);
+  }
+  const finalHp = Math.max(1, t.hp * hpMult);
+  const finalXp = Math.round(t.xp * xpMult);
+  const a = Math.random() * TAU;
+  const sp = t.drift || 0;
+  shapes.push({
+    x:px, y:py, type, sides:t.sides, radius:t.radius,
+    hp:finalHp, maxHp:finalHp, xp:finalXp, color:t.color,
+    mutations,
+    angle:Math.random()*TAU, spin:rand(-t.spin, t.spin),
+    vx:Math.cos(a)*sp, vy:Math.sin(a)*sp,
+    bounces: 0,
+  });
+}
+
+// ============================================================
+//  БОТЫ
+// ============================================================
+const BOT_PERSONALITIES = [
+  { name:'aggressive', approach:400, retreat:120, speedMult:1.10, fireMult:1.00, aimSkill:0.85 },
+  { name:'defensive',  approach:350, retreat:250, speedMult:0.90, fireMult:1.20, aimSkill:0.95 },
+  { name:'kiter',      approach:600, retreat:400, speedMult:1.20, fireMult:1.00, aimSkill:0.90 },
+  { name:'berserker',  approach:80,  retreat:0,   speedMult:1.30, fireMult:1.40, aimSkill:0.70 },
+  { name:'tactical',   approach:300, retreat:200, speedMult:1.00, fireMult:1.10, aimSkill:1.00 },
+];
+function createBotAI() {
+  const p = BOT_PERSONALITIES[Math.floor(Math.random() * BOT_PERSONALITIES.length)];
+  return {
+    personality: p,
+    state: 'approach',
+    stateTimer: rand(0.8, 2.5),
+    pauseTimer: 0,
+    aimError: 0,
+    aimDriftTimer: rand(0.4, 1.0),
+    wanderAngle: Math.random() * TAU,
+    targetLock: null,
+    targetLockTimer: 0,
+    strafeSign: Math.random() < 0.5 ? 1 : -1,
+  };
+}
+
+let nextBotId = 1;
+function botRadiusForLevel(lvl) {
+  return 22 + Math.min(16, (lvl - 1) * 0.75);
+}
+function spawnEnemy(x, y) {
+  const lvl = Math.max(1, player.level + Math.floor(rand(-1, 2)));
+  let px = x, py = y;
+  if (px === undefined) {
+    do {
+      px = rand(-ARENA+250, ARENA-250);
+      py = rand(-ARENA+250, ARENA-250);
+    } while (Math.hypot(px-player.x, py-player.y) < 380 ||
+             Math.hypot(px-octagon.x, py-octagon.y) < 340);
+  }
+  let tt = 'basic';
+  if (lvl >= 10) {
+    const pool = ['basic','twin','sniper','machine_gun','triple_twin','battleship','spread_shot','assassin','hunter','destroyer','gunner','sprayer'];
+    tt = pool[Math.floor(Math.random()*pool.length)];
+  } else if (lvl >= 5) {
+    const pool = ['basic','basic','twin','sniper','machine_gun'];
+    tt = pool[Math.floor(Math.random()*pool.length)];
+  }
+  const maxHp = 70 + lvl*25;
+  enemies.push({
+    id: 'bot_' + (nextBotId++), team: 'bot_' + nextBotId,
+    x:px, y:py, angle:0,
+    radius: botRadiusForLevel(lvl),
+    tankType: tt,
+    _level: lvl,
+    speed:145 + lvl*5,
+    hp:maxHp, maxHp:maxHp,
+    regen: Math.max(1.5, maxHp * 0.025),
+    reload:rand(0.6, 1.8), reloadTime: 1.1,
+    bulletSpeed:460 + lvl*10, bulletDamage:9 + lvl*2,
+    bulletRadius:6, bulletLife:1.5,
+    xp:60 + lvl*25,
+    color: ['#e74c3c','#e67e22','#9b59b6','#1abc9c','#e84393'][Math.floor(Math.random()*5)],
+    slowTime:0,
+    hunger: rand(30, 65),
+    botXp: 0,
+    botXpNext: 100,
+    ai: createBotAI(),
+  });
+  Sound.spawn();
+}
+
+function addBotXp(bot, amount) {
+  if (!bot || !enemies.includes(bot)) return;
+  bot.botXp = (bot.botXp || 0) + amount;
+  bot.botXpNext = bot.botXpNext || 100;
+  while (bot.botXp >= bot.botXpNext) {
+    bot.botXp -= bot.botXpNext;
+    bot.botXpNext = Math.floor(bot.botXpNext * 1.35 + 20);
+    bot._level++;
+    bot.maxHp += 25;
+    bot.hp = Math.min(bot.maxHp, bot.hp + 25);
+    bot.bulletDamage += 2;
+    bot.speed += 4;
+    bot.radius = botRadiusForLevel(bot._level);
+    bot.xp = 60 + bot._level * 25;
+    bot.regen = Math.max(1.5, bot.maxHp * 0.025);
+    spawnParticles(bot.x, bot.y, '#f39c12', 10, 50, 180);
+  }
+}
+
+function spawnBullet(x, y, angle, opts) {
+  bullets.push({
+    x, y,
+    vx: Math.cos(angle) * opts.speed,
+    vy: Math.sin(angle) * opts.speed,
+    radius: opts.radius, damage: opts.damage, life: opts.life,
+    owner: opts.owner,
+    color: opts.owner === player ? '#f1c40f' : '#e74c3c',
+    pierceLeft: opts.pierceLeft || 0,
+    explosive: opts.explosive || false,
+    faultLine: opts.faultLine || false,
+    lifesteal: opts.lifesteal || 0,
+  });
+}
+function spawnParticles(x, y, color, count=8, spMin=40, spMax=180) {
+  for (let i=0;i<count;i++) {
+    const a = Math.random()*TAU, sp = rand(spMin, spMax);
+    particles.push({ x, y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp,
+      life:rand(0.25,0.55), maxLife:0.55, radius:rand(2,5), color });
+  }
+}
+function spawnExplosion(x, y, damage, radius, owner) {
+  spawnParticles(x, y, '#f39c12', 12, 80, 250);
+  Sound.explosion();
+  for (let i=enemies.length-1;i>=0;i--) {
+    const e = enemies[i];
+    if (e === owner) continue;
+    if (dist2({x,y}, e) < (radius + e.radius)**2) {
+      e.hp -= damage;
+      if (e.hp <= 0) killEnemy(e, owner);
+    }
+  }
+  if (owner !== player && player.alive && dist2({x,y}, player) < (radius + player.radius)**2) {
+    if (player.invulnTime <= 0) {
+      player.hp -= damage * 0.4;
+      Sound.hurt();
+      if (player.hp <= 0) killPlayer();
+    }
+  }
+}
+
+// ============================================================
+//  XP / УРОВНИ
+// ============================================================
+function addXp(amount) {
+  player.xp += amount * player.stats.xpMult;
+  let leveled = false;
+  while (player.xp >= player.xpToNext) {
+    player.xp -= player.xpToNext;
+    player.level++;
+    player.xpToNext = Math.floor(player.xpToNext * 1.35 + 20);
+    leveled = true;
+    const evos = getAvailableEvolutions();
+    if (evos.length > 0) pendingUpgrades.push({ type:'evolve', options:evos });
+    pendingUpgrades.push({ type:'stat' });
+  }
+  if (leveled) { Sound.levelup(); processPendingUpgrades(); }
+  updateHud();
+}
+function getAvailableEvolutions() {
+  const node = EVOLUTION_TREE[player.tankType];
+  if (!node) return [];
+  if (player.level < node.level) return [];
+  return node.next || [];
+}
+function processPendingUpgrades() {
+  if (pendingUpgrades.length === 0) {
+    gameState = 'playing';
+    hideAllOverlaysExceptHud();
+    saveProgress();
+    return;
+  }
+  const next = pendingUpgrades.shift();
+  gameState = 'upgrade';
+  if (next.type === 'stat') showStatUpgrade();
+  else if (next.type === 'evolve') showEvolutionUpgrade(next.options);
+}
+
+// ============================================================
+//  UI УЛУЧШЕНИЯ
+// ============================================================
+const STAT_UPGRADES = [
+  { id:'maxHp',       icon:'❤️', name:'Здоровье',        apply:p => { p.upgrades.maxHp++; } },
+  { id:'damage',      icon:'💥', name:'Урон пуль',       apply:p => { p.upgrades.damage++; } },
+  { id:'bulletSpeed', icon:'⚡', name:'Скорость пуль',   apply:p => { p.upgrades.bulletSpeed++; } },
+  { id:'reloadTime',  icon:'🔄', name:'Скорострельность', apply:p => { p.upgrades.reloadTime++; } },
+  { id:'speed',       icon:'👟', name:'Скорость движения', apply:p => { p.upgrades.speed++; } },
+  { id:'size',        icon:'🎯', name:'Размер пуль',     apply:p => { p.upgrades.size++; } },
+];
+function showStatUpgrade() {
+  const el = document.getElementById('upgrade');
+  const opts = document.getElementById('upgOpts');
+  opts.innerHTML = '';
+  const units = getStatUnits();
+  const pool = [...STAT_UPGRADES];
+  const chosen = [];
+  for (let i=0;i<3 && pool.length;i++) {
+    const idx = Math.floor(Math.random()*pool.length);
+    chosen.push(pool.splice(idx,1)[0]);
+  }
+  for (const u of chosen) {
+    const before = computeStats();
+    const after = computeStatsWithExtra({ [u.id]: 1 });
+    let beforeVal, afterVal;
+    switch (u.id) {
+      case 'maxHp':       beforeVal = Math.round(before.maxHp);         afterVal = Math.round(after.maxHp); break;
+      case 'damage':      beforeVal = before.bulletDamage.toFixed(1);   afterVal = after.bulletDamage.toFixed(1); break;
+      case 'bulletSpeed': beforeVal = Math.round(before.bulletSpeed);   afterVal = Math.round(after.bulletSpeed); break;
+      case 'reloadTime':  beforeVal = before.reloadTime.toFixed(2)+'с'; afterVal = after.reloadTime.toFixed(2)+'с'; break;
+      case 'speed':       beforeVal = Math.round(before.speed);         afterVal = Math.round(after.speed); break;
+      case 'size':        beforeVal = before.bulletRadius.toFixed(1);   afterVal = after.bulletRadius.toFixed(1); break;
+    }
+    const curUnits = units[u.id] || 0;
+    const nextUnits = curUnits + 1;
+    const card = document.createElement('div');
+    card.className = 'upg-card';
+    card.innerHTML = `
+      <div class="ic">${u.icon}</div>
+      <div class="nm">${u.name}</div>
+      <div class="df">${beforeVal} → <b>${afterVal}</b></div>
+      <div class="pips-mini">${makePipsHTML(nextUnits, 10)}</div>
+      <div class="units-label">Ед.: ${curUnits} → <b>${nextUnits}</b></div>
+    `;
+    card.onclick = () => {
+      Sound.ui();
+      u.apply(player);
+      player.stats = computeStats();
+      player.maxHp = player.stats.maxHp;
+      if (u.id === 'maxHp') player.hp = Math.min(player.maxHp, player.hp + 30);
+      document.getElementById('upgrade').classList.remove('show');
+      updateHud();
+      processPendingUpgrades();
+    };
+    opts.appendChild(card);
+  }
+  el.classList.add('show');
+}
+function showEvolutionUpgrade(options) {
+  const el = document.getElementById('evolve');
+  const opts = document.getElementById('evoOpts');
+  opts.innerHTML = '';
+  for (const tankId of options) {
+    const tank = TANK_TYPES[tankId];
+    const card = document.createElement('div');
+    card.className = 'evo-card';
+    const cvs = document.createElement('canvas');
+    cvs.width = 100; cvs.height = 100;
+    card.appendChild(cvs);
+    const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = tank.name;
+    const df = document.createElement('div'); df.className = 'df'; df.textContent = tank.desc;
+    card.appendChild(nm); card.appendChild(df);
+    drawTankPreview(cvs, tankId);
+    card.onclick = () => {
+      Sound.ui();
+      player.tankType = tankId;
+      player.stats = computeStats();
+      player.maxHp = player.stats.maxHp;
+      document.getElementById('evolve').classList.remove('show');
+      processPendingUpgrades();
+    };
+    opts.appendChild(card);
+  }
+  el.classList.add('show');
+}
+function drawTankPreview(cvs, tankId) {
+  const c = cvs.getContext('2d');
+  c.clearRect(0, 0, cvs.width, cvs.height);
+  const cx = cvs.width/2, cy = cvs.height/2;
+  const tank = TANK_TYPES[tankId];
+  const barrels = tank.barrels || [{angle:0,length:1.4,width:0.55}];
+  const radius = 20;
+  c.save(); c.translate(cx, cy);
+  for (const b of barrels) {
+    c.save(); c.rotate(b.angle);
+    const bw = radius * b.width, bl = radius * b.length;
+    c.fillStyle = '#7f8c8d'; c.strokeStyle = '#2c3e50'; c.lineWidth = 2;
+    c.beginPath(); c.rect(0, -bw/2, bl, bw); c.fill(); c.stroke();
+    c.restore();
+  }
+  c.beginPath(); c.arc(0, 0, radius, 0, TAU);
+  c.fillStyle = '#3498db'; c.fill();
+  c.strokeStyle = '#1f618d'; c.lineWidth = 3; c.stroke();
+  c.restore();
+}
+
+// ============================================================
+//  HUD
+// ============================================================
+function updateHud() {
+  const tank = TANK_TYPES[player.tankType];
+  document.getElementById('tankName').textContent = `${tank.name.toUpperCase()} · Ур. ${player.level}`;
+  document.getElementById('hpBar').style.width = clamp(player.hp / player.maxHp * 100, 0, 100) + '%';
+  document.getElementById('hpText').textContent = `${Math.ceil(player.hp)}/${Math.round(player.maxHp)}`;
+  document.getElementById('xpBar').style.width = clamp(player.xp / player.xpToNext * 100, 0, 100) + '%';
+  document.getElementById('xpText').textContent = `${Math.floor(player.xp)}/${player.xpToNext} XP`;
+  document.getElementById('evoInfo').textContent = getEvolutionInfo();
+  renderHudSlots();
+}
+function renderHudSlots() {
+  const el = document.getElementById('hud-slots');
+  el.innerHTML = '';
+  for (let i=0;i<3;i++) {
+    const accId = player.equipped[i];
+    const slot = document.createElement('div');
+    slot.className = 'hud-slot';
+    const key = document.createElement('div'); key.className = 'key'; key.textContent = i+1;
+    slot.appendChild(key);
+    if (accId) {
+      const acc = ACCESSORIES[accId];
+      const ic = document.createElement('div'); ic.textContent = acc.icon; ic.style.fontSize = '26px';
+      slot.appendChild(ic);
+      if (acc.type === 'active') {
+        slot.classList.add('active');
+        const cd = document.createElement('div');
+        cd.className = 'cd';
+        if (player.cooldowns[i] > 0) cd.textContent = Math.ceil(player.cooldowns[i]);
+        else cd.classList.add('hidden');
+        slot.appendChild(cd);
+      }
+    }
+    el.appendChild(slot);
+  }
+}
+
+// ============================================================
+//  ПАНЕЛЬ СТАТОВ
+// ============================================================
+let statsPanelTimer = 0;
+function updateStatsPanel(dt) {
+  statsPanelTimer -= dt;
+  if (statsPanelTimer > 0) return;
+  statsPanelTimer = 0.15;
+  const units = getStatUnits();
+  const s = player.stats;
+  const rows = STAT_DEFS.map(def => {
+    const n = units[def.key] || 0;
+    const extra = n > def.max ? `+${n - def.max}` : '';
+    return `<div class="unit-row">
+      <span class="unit-icon">${def.icon}</span>
+      <span class="unit-name">${def.name}</span>
+      <span class="unit-pips">${makePipsHTML(n, def.max)}</span>
+      <span class="unit-val">${n}${extra}</span>
+    </div>`;
+  }).join('');
+  const summary = [
+    `Урон <b>${s.bulletDamage.toFixed(1)}</b>`,
+    `HP <b>${Math.round(player.maxHp)}</b>`,
+    `Реген <b>${s.regen.toFixed(1)}/с</b>`,
+    `Бег <b>${Math.round(s.speed)}</b>`,
+    `Темп <b>${s.reloadTime.toFixed(2)}с</b>`,
+    `Пули <b>${Math.round(s.bulletSpeed)}</b>`,
+    `Размер <b>${s.bulletRadius.toFixed(1)}</b>`,
+  ];
+  if (s.spread > 0) summary.push(`Разброс <b>±${(s.spread*57.3).toFixed(0)}°</b>`);
+  if (s.lifesteal > 0) summary.push(`Вампир <b>${Math.round(s.lifesteal*100)}%</b>`);
+  if (s.damageResist > 0) summary.push(`Броня <b>${Math.round(s.damageResist*100)}%</b>`);
+  if (s.zoneSize > 1 || s.zonePower > 1) summary.push(`Зоны <b>×${s.zoneSize.toFixed(1)}/×${s.zonePower.toFixed(1)}</b>`);
+  if (s.abilityHaste > 1) summary.push(`Способн. <b>×${s.abilityHaste.toFixed(2)}</b>`);
+  if (s.xpMult > 1) summary.push(`Опыт <b>×${s.xpMult.toFixed(1)}</b>`);
+  if (s.pierce > 0) summary.push(`Пробитие <b>${s.pierce}</b>`);
+  if (s.explosive) summary.push(`Разрывные <b>✓</b>`);
+  if (s.extraBarrel) summary.push(`Ствол <b>+1</b>`);
+  if (s.faultLine) summary.push(`Разлом <b>✓</b>`);
+  document.getElementById('statsBody').innerHTML = rows +
+    `<div class="stats-summary">${summary.map(x => `<span>${x}</span>`).join('')}</div>`;
+}
+
+// ============================================================
